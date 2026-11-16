@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
 import {
-  MapPin,
   Navigation,
   Phone,
   ExternalLink,
@@ -8,13 +7,11 @@ import {
   Building2,
   Compass,
   Star,
-  CheckCircle2,
   AlertCircle
 } from "lucide-react";
-import { PinContainer } from "@/components/ui/3d-pin";
 import { searchClinics, googleMapsDermSearchUrl, googleMapsPlaceUrl } from "@/lib/clinicSearch";
 
-export const ClinicFinderScreen = ({ onStartScan, addToast }) => {
+export const ClinicFinderScreen = ({ addToast }) => {
   const [clinics, setClinics] = useState([]);
   const [radiusKm, setRadiusKm] = useState(10);
   const [userLocation, setUserLocation] = useState(null);

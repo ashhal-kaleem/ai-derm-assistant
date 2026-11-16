@@ -118,10 +118,17 @@ def test_https_redirection_behind_proxy(client):
 
 
 def test_admin_route_lockdown(client):
-    """Verify admin route requires X-Admin-Key when configured."""
+    """Verify admin route requires X-Admin-Key when configured and fails closed when unset."""
     settings = get_settings()
     original_key = settings.ADMIN_API_KEY
     try:
+        # 1. Unset key -> Fails closed (401 Unauthorized)
+        settings.ADMIN_API_KEY = None
+        res_unset = client.get("/feedback/summary")
+        assert res_unset.status_code == 401
+        assert "not configured" in res_unset.json().get("detail", "")
+
+        # 2. Configured key -> Requires valid header
         settings.ADMIN_API_KEY = "test-secret-admin-pass-12345"
 
         # Attempt access without header -> 401 Unauthorized

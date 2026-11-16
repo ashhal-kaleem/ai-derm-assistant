@@ -14,14 +14,19 @@ from src.services.report_service import ReportService
 
 
 def verify_admin_access(x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key")) -> bool:
-    """Validate administrator key header (X-Admin-Key) against configured secret."""
+    """Validate administrator key header (X-Admin-Key) against configured secret.
+    Fails closed: if ADMIN_API_KEY is unset, all administrator access is denied."""
     settings = get_settings()
-    if settings.ADMIN_API_KEY:
-        if not x_admin_key or not verify_admin_key(x_admin_key, settings.ADMIN_API_KEY):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid or missing administrator key.",
-            )
+    if not settings.ADMIN_API_KEY:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Administrator access is not configured on this server.",
+        )
+    if not x_admin_key or not verify_admin_key(x_admin_key, settings.ADMIN_API_KEY):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing administrator key.",
+        )
     return True
 
 

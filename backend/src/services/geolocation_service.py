@@ -3,6 +3,8 @@
 import json
 import logging
 import math
+import threading
+import time
 import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Tuple
@@ -53,11 +55,17 @@ class ClinicSearchError(RuntimeError):
 class GeolocationService:
     """Fetches dermatologists first, then other clinics and hospitals, nearest first."""
 
+    CACHE_TTL_SECONDS = 3600.0  # 1 hour cache lifetime for spatial queries
+
     OVERPASS_URLS = (
         "https://overpass-api.de/api/interpreter",
         "https://overpass.kumi.systems/api/interpreter",
         "https://overpass.private.coffee/api/interpreter",
     )
+
+    def __init__(self):
+        self._cache: Dict[Tuple[float, float, float], Tuple[float, List[Dict[str, Any]]]] = {}
+        self._cache_lock = threading.Lock()
 
     def _build_query(self, lat: float, lon: float, radius_m: int) -> str:
         around = f"(around:{radius_m},{lat},{lon})"
@@ -94,7 +102,16 @@ out center tags;
         """
         Return up to MAX_RESULTS places: dermatology providers first, each group nearest first.
         Raises ClinicSearchError when the map data source can't be reached.
+        Uses in-memory cache keyed by rounded coordinates (precision ~1.1km) with 1h TTL.
         """
+        cache_key = (round(float(lat), 2), round(float(lon), 2), round(float(radius_km), 1))
+        now = time.time()
+        with self._cache_lock:
+            if cache_key in self._cache:
+                timestamp, cached_results = self._cache[cache_key]
+                if now - timestamp < self.CACHE_TTL_SECONDS:
+                    return cached_results
+
         radius_m = int(min(max(1.0, float(radius_km)), 50.0) * 1000)
         result = self._query(self._build_query(lat, lon, radius_m))
 
@@ -130,4 +147,7 @@ out center tags;
             }))
 
         places.sort(key=lambda p: (not p[0], p[1]))
-        return [p[2] for p in places[:MAX_RESULTS]]
+        results = [p[2] for p in places[:MAX_RESULTS]]
+        with self._cache_lock:
+            self._cache[cache_key] = (now, results)
+        return results

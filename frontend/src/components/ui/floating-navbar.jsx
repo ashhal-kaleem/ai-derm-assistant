@@ -3,7 +3,7 @@ import { motion, AnimatePresence, useScroll, useMotionValueEvent } from "motion/
 import { cn } from "@/lib/utils";
 import { Activity } from "lucide-react";
 
-export const FloatingNav = ({ navItems, className, currentScreen, setScreen, serverOnline }) => {
+export const FloatingNav = ({ navItems, className, currentScreen, setScreen, _serverOnline }) => {
   const { scrollYProgress } = useScroll();
   const [visible, setVisible] = useState(true);
 

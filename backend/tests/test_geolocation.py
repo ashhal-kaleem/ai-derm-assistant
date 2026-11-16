@@ -23,7 +23,6 @@ def test_dermatology_first_then_nearest():
 def test_unavailable_returns_status(monkeypatch):
     from fastapi.testclient import TestClient
     from src.api.main import app
-    from src.api import dependencies
 
     def boom(self, *a, **k):
         raise ClinicSearchError("down")
@@ -34,3 +33,25 @@ def test_unavailable_returns_status(monkeypatch):
     assert r.status_code == 200
     assert r.json()["status"] == "unavailable"
     assert r.json()["clinics"] == []
+
+
+def test_in_memory_clinic_cache():
+    query_count = 0
+    svc = GeolocationService()
+    def counting_query(q):
+        nonlocal query_count
+        query_count += 1
+        return {"elements": [
+            {"type": "node", "lat": 40.7128, "lon": -74.0060, "tags": {"healthcare": "doctor", "name": "NY Skin Clinic"}}
+        ]}
+    svc._query = counting_query
+
+    # First call triggers _query
+    first = svc.search_clinics(40.7128, -74.0060, 10.0)
+    assert query_count == 1
+    assert len(first) == 1
+
+    # Second call for same or nearby location hits in-memory cache without incrementing query_count
+    second = svc.search_clinics(40.7129, -74.0061, 10.0)
+    assert query_count == 1
+    assert second == first

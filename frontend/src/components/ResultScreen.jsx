@@ -6,9 +6,7 @@ import {
 
 
   BrainCircuit,
-
   Loader2,
-  CheckCircle2,
   AlertTriangle
 } from "lucide-react";
 import { Compare } from "@/components/ui/compare";

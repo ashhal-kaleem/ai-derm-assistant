@@ -146,14 +146,14 @@ function SkeletonCard() {
 
 export default function HistoryScreen({ onStartScan, addToast }) {
   const [lesions, setLesions] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => loadTracked().length > 0);
   const [openId, setOpenId] = useState(null);
   const [confirmId, setConfirmId] = useState(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [sort, setSort] = useState("recent");
 
-  const load = useCallback(async () => {
+  const load = useCallback(() => {
     setLoading(true);
     const tracked = loadTracked();
     if (tracked.length === 0) {
@@ -161,18 +161,36 @@ export default function HistoryScreen({ onStartScan, addToast }) {
       setLoading(false);
       return;
     }
-    const results = await Promise.allSettled(tracked.map(fetchTimeline));
-    setLesions(
-      results.map((r, i) =>
-        r.status === "fulfilled" ? r.value : { ...tracked[i], visits: [], failed: true }
-      )
-    );
-    setLoading(false);
+    Promise.allSettled(tracked.map(fetchTimeline)).then((results) => {
+      setLesions(
+        results.map((r, i) =>
+          r.status === "fulfilled" ? r.value : { ...tracked[i], visits: [], failed: true }
+        )
+      );
+      setLoading(false);
+    });
   }, []);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    let ignore = false;
+    const tracked = loadTracked();
+    if (tracked.length === 0) {
+      return;
+    }
+    Promise.allSettled(tracked.map(fetchTimeline)).then((results) => {
+      if (!ignore) {
+        setLesions(
+          results.map((r, i) =>
+            r.status === "fulfilled" ? r.value : { ...tracked[i], visits: [], failed: true }
+          )
+        );
+        setLoading(false);
+      }
+    });
+    return () => {
+      ignore = true;
+    };
+  }, []);
 
   const handleRemove = (lesion) => {
     removeTracked(lesion.lesion_id);

@@ -87,13 +87,32 @@ def test_longitudinal_lesion_history():
     assert timeline["visits"][0]["risk_level"] == "green"
 
 
-def test_nearby_clinics_endpoint():
+def test_nearby_clinics_endpoint(monkeypatch):
+    from src.services.geolocation_service import GeolocationService
+
+    mock_clinics = [
+        {
+            "name": "St. John Skin Clinic",
+            "lat": 31.5204,
+            "lon": 74.3587,
+            "distance_km": 1.2,
+            "address": "123 Medical Center Way",
+            "phone": "+1-555-0199",
+            "category": "Dermatology",
+            "is_dermatology": True,
+            "directions_url": "https://www.google.com/maps/dir/?api=1&destination=31.5204,74.3587",
+        }
+    ]
+    monkeypatch.setattr(
+        GeolocationService,
+        "search_clinics",
+        lambda self, lat, lon, radius_km=10.0: mock_clinics,
+    )
     response = client.get("/clinics?lat=31.5204&lon=74.3587")
     assert response.status_code == 200
     data = response.json()
     assert "clinics" in data
-    # Overpass API may return 0 results in CI/offline — only validate structure
-    if len(data["clinics"]) > 0:
-        assert "directions_url" in data["clinics"][0]
-        assert "name" in data["clinics"][0]
-        assert "distance_km" in data["clinics"][0]
+    assert len(data["clinics"]) == 1
+    assert data["clinics"][0]["name"] == "St. John Skin Clinic"
+    assert data["clinics"][0]["distance_km"] == 1.2
+    assert "directions_url" in data["clinics"][0]

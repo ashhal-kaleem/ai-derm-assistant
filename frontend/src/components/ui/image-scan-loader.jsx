@@ -15,14 +15,14 @@ export const ImageScanLoader = ({ active = false, imagePreview = null }) => {
   const [currentStage, setCurrentStage] = useState(0);
 
   useEffect(() => {
-    if (!active) {
-      setCurrentStage(0);
-      return;
-    }
+    if (!active) return;
     const interval = setInterval(() => {
       setCurrentStage((prev) => (prev < SCAN_STAGES.length - 1 ? prev + 1 : prev));
     }, 650);
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      setCurrentStage(0);
+    };
   }, [active]);
 
   if (!active) return null;

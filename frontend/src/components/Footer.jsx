@@ -1,6 +1,8 @@
 import React from "react";
 import { Activity } from "lucide-react";
 
+const CURRENT_YEAR = new Date().getFullYear();
+
 export const Footer = () => {
   return (
     <footer className="w-full bg-white border-t border-slate-200 mt-auto text-slate-500 font-sans text-xs">
@@ -18,7 +20,7 @@ export const Footer = () => {
           </div>
 
           <p className="text-slate-400 text-center sm:text-right">
-            &copy; {new Date().getFullYear()} DermAssist AI. All rights reserved.
+            &copy; {CURRENT_YEAR} DermAssist AI. All rights reserved.
           </p>
         </div>
 

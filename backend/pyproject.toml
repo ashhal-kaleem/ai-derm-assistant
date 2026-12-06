@@ -1,0 +1,24 @@
+# Backend runtime configuration and dependencies for Vercel Python deployment.
+
+[project]
+name = "dermassist-backend"
+version = "2.0.2"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "onnxruntime>=1.17.0",
+    "numpy>=1.24.0,<2.0.0",
+    "Pillow>=10.0.0",
+    "opencv-python-headless>=4.8.0",
+    "groq>=0.9.0",
+    "pydantic>=2.5.0",
+    "supabase>=2.3.0",
+    "python-dotenv>=1.0.0",
+    "fastapi>=0.110.0",
+    "python-multipart>=0.0.9",
+    "pydantic-settings>=2.2.0",
+    "reportlab>=4.1.0",
+    "uvicorn>=0.28.0",
+]
+
+[tool.vercel]
+entrypoint = "src.api.main:app"

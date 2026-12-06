@@ -57,17 +57,32 @@ export default function ResultScreen({
     : [];
   const isLowConfidence =
     isAbstained || (prediction.confidence ?? 1) < 0.6 || String(prediction.uncertainty).toLowerCase() === "high";
+  const backendUncertainty = String(prediction.uncertainty || "").toLowerCase();
+  const uncertaintyLevel = isAbstained
+    ? "high"
+    : ["low", "medium", "high"].includes(backendUncertainty)
+    ? backendUncertainty
+    : confidencePercent >= 85
+    ? "low"
+    : confidencePercent >= 65
+    ? "medium"
+    : "high";
   const uncertaintyLabel =
-    confidencePercent >= 85 ? "Low Uncertainty" : confidencePercent >= 65 ? "Moderate Uncertainty" : "High Uncertainty";
+    uncertaintyLevel === "low"
+      ? "Low Uncertainty"
+      : uncertaintyLevel === "medium"
+      ? "Moderate Uncertainty"
+      : "High Uncertainty";
   const uncertaintyColor =
-    confidencePercent >= 85
+    uncertaintyLevel === "low"
       ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-      : confidencePercent >= 65
+      : uncertaintyLevel === "medium"
       ? "bg-amber-50 text-amber-700 border-amber-200"
       : "bg-red-50 text-red-700 border-red-200";
 
   const aiExplanation =
     prediction.llm_explanation ||
+    STATIC_KNOWLEDGE_CARDS[prediction.predicted_class || prediction.top_class] ||
     STATIC_KNOWLEDGE_CARDS[prediction.class_name] ||
     "Clinical correlation and physical examination by a certified dermatologist recommended.";
 
@@ -82,9 +97,12 @@ export default function ResultScreen({
           prediction: {
             predicted_class: prediction.predicted_class || prediction.top_class || "nv",
             class_name: prediction.class_name || prediction.top_name || "Melanocytic Nevi",
-            confidence: prediction.confidence || prediction.calibrated_confidence || 0.9,
+            confidence: prediction.confidence ?? prediction.calibrated_confidence ?? 0,
             risk_level: prediction.risk_level || "green",
             risk_label: prediction.risk_label || "Benign",
+            uncertainty: uncertaintyLevel,
+            is_actionable: prediction.is_actionable ?? true,
+            abstention_reason: prediction.abstention_reason || null,
             llm_explanation: aiExplanation,
             heatmap_b64: prediction.heatmap_b64,
             image_b64: originalImage
@@ -101,10 +119,12 @@ export default function ResultScreen({
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `dermassist_report_${prediction.class_name.toLowerCase().replace(/\s+/g, "_")}.pdf`;
+      const safeName = (prediction.class_name || "lesion").toLowerCase().replace(/[^a-z0-9]+/g, "_");
+      a.download = `dermassist_report_${safeName}.pdf`;
       document.body.appendChild(a);
       a.click();
       a.remove();
+      window.URL.revokeObjectURL(url);
 
       if (addToast) {
         addToast({
@@ -310,7 +330,7 @@ export default function ResultScreen({
          />
       {/* 11. 7-Class Probability Bar Chart Section */}
       <div className="pt-4">
-        <ProbabilityBarChart probabilities={prediction.probabilities || {}} />
+        <ProbabilityBarChart probabilities={prediction.probabilities || []} />
       </div>
 
       {/* 14. Medical Disclaimer Warning */}

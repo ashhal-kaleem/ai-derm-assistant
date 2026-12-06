@@ -116,3 +116,22 @@ def test_nearby_clinics_endpoint(monkeypatch):
     assert data["clinics"][0]["name"] == "St. John Skin Clinic"
     assert data["clinics"][0]["distance_km"] == 1.2
     assert "directions_url" in data["clinics"][0]
+
+
+def test_backup_script_fails_closed_without_credentials(monkeypatch):
+    """Verify backup_supabase raises when credentials are unset unless allow_mock=True."""
+    import importlib.util
+    from pathlib import Path
+
+    script_path = Path(__file__).resolve().parents[2] / "scripts" / "backup_supabase.py"
+    spec = importlib.util.spec_from_file_location("backup_supabase", script_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("SUPABASE_KEY", raising=False)
+    try:
+        mod.run_backup(allow_mock=False)
+        assert False, "Expected RuntimeError when Supabase credentials are missing"
+    except RuntimeError:
+        pass

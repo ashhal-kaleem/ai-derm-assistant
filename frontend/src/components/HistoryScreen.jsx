@@ -74,6 +74,12 @@ async function fetchTimeline(lesion) {
   return { ...lesion, lesion_name: data.lesion_name || lesion.lesion_name, visits, failed: false };
 }
 
+function mapTimelineResults(results, tracked) {
+  return results.map((r, i) =>
+    r.status === "fulfilled" ? r.value : { ...tracked[i], visits: [], failed: true }
+  );
+}
+
 /* ---------- small pieces ---------- */
 
 function RiskChart({ visits }) {
@@ -162,11 +168,7 @@ export default function HistoryScreen({ onStartScan, addToast }) {
       return;
     }
     Promise.allSettled(tracked.map(fetchTimeline)).then((results) => {
-      setLesions(
-        results.map((r, i) =>
-          r.status === "fulfilled" ? r.value : { ...tracked[i], visits: [], failed: true }
-        )
-      );
+      setLesions(mapTimelineResults(results, tracked));
       setLoading(false);
     });
   }, []);
@@ -179,11 +181,7 @@ export default function HistoryScreen({ onStartScan, addToast }) {
     }
     Promise.allSettled(tracked.map(fetchTimeline)).then((results) => {
       if (!ignore) {
-        setLesions(
-          results.map((r, i) =>
-            r.status === "fulfilled" ? r.value : { ...tracked[i], visits: [], failed: true }
-          )
-        );
+        setLesions(mapTimelineResults(results, tracked));
         setLoading(false);
       }
     });

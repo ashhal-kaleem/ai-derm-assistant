@@ -47,7 +47,7 @@ def _load_head(model_path: Optional[str]):
 def _load_head_temperature(model_path: Optional[str]) -> Optional[float]:
     """Read the post-head calibration temperature persisted by retraining."""
     import json
-    if not model_path:
+    if not model_path or os.getenv("DISABLE_HEAD_V2"):
         return None
     head_path = os.path.join(os.path.dirname(model_path), "head_v2.json")
     if not os.path.exists(head_path):
@@ -117,9 +117,9 @@ class ONNXInferenceEngine:
             self.output_name = self.session.get_outputs()[0].name
             outputs = [o.name for o in self.session.get_outputs()]
             self.head = _load_head(resolved_path) if "features" in outputs else None
-            self.calibration_temperature = _load_head_temperature(resolved_path)
+            self.calibration_temperature = _load_head_temperature(resolved_path) if self.head is not None else None
             head_path = os.path.join(os.path.dirname(resolved_path), "head_v2.json")
-            if os.path.exists(head_path):
+            if self.head is not None and os.path.exists(head_path):
                 with open(head_path, "rb") as handle:
                     self.head_version = hashlib.sha256(handle.read()).hexdigest()[:16]
 

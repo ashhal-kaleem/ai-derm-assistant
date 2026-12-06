@@ -39,7 +39,7 @@ class SupabaseCloudClient:
         if self.url and self.key and create_client is not None:
             try:
                 self.client = create_client(self.url, self.key)
-            except Exception as e:
+            except Exception:
                 self.client = None
 
     @property

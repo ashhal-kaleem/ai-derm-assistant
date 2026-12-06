@@ -1,10 +1,6 @@
 """Automated tests for GroqService and HistoryService."""
 
-from PIL import Image
-import numpy as np
-import pytest
-
-from src.domain.models import DiagnosisMetadata, PredictionResult, RiskLevel, ScanRecord
+from src.domain.models import PredictionResult, RiskLevel
 from src.services.groq_service import GroqService
 from src.services.history_service import HistoryService
 
@@ -57,3 +53,44 @@ def test_history_service_offline_fallback():
     recent = service.get_recent_scans(limit=5)
     assert len(recent) >= 1
     assert recent[0].predicted_class == "nv"
+
+
+def test_history_service_device_scoping_prevents_collision():
+    """Verify device_id isolates identical lesion names across different devices."""
+    service = HistoryService()
+    pred = {"predicted_class": "nv", "class_name": "Melanocytic Nevi", "confidence": 0.91}
+    a = service.create_lesion_visit("Left forearm mole", pred, device_id="device-alpha")
+    b = service.create_lesion_visit("Left forearm mole", pred, device_id="device-beta")
+    assert a["lesion_id"] != b["lesion_id"]
+
+
+def test_feedback_service_validates_class_names():
+    """Verify FeedbackService rejects arbitrary non-taxonomy class keys."""
+    from src.services.feedback_service import FeedbackService
+
+    svc = FeedbackService()
+    res = svc.record("CORRECT", "nv")
+    assert res["total"] == 1
+    try:
+        svc.record("INCORRECT", "not_a_class")
+        assert False, "Expected ValueError for invalid predicted_class"
+    except ValueError:
+        pass
+
+
+def test_report_service_abstention_and_xml_escaping():
+    """Verify PDF generation handles abstained scans and XML special characters safely."""
+    from src.services.report_service import ReportService
+
+    svc = ReportService()
+    pdf_b64 = svc.generate_pdf_base64({
+        "predicted_class": "mel",
+        "class_name": "Melanoma <test & check>",
+        "confidence": 0.42,
+        "risk_level": "yellow",
+        "risk_label": "Monitor & Review",
+        "uncertainty": "high",
+        "is_actionable": False,
+        "llm_explanation": "Inconclusive scan <recheck & verify>.",
+    })
+    assert len(pdf_b64) > 1000

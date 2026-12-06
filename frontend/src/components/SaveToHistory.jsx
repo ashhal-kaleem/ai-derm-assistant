@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { Bookmark, Loader2, CheckCircle2, History } from "lucide-react";
 import { SpotlightCard } from "@/components/ui/spotlight-card";
 import { API_BASE_URL } from "@/config";
-import { makeThumb, trackVisit } from "@/lib/historyStore";
+import { getDeviceId, makeThumb, trackVisit } from "@/lib/historyStore";
 
 export default function SaveToHistory({ prediction, originalImage, addToast, onViewHistory }) {
   const [name, setName] = useState("");
@@ -30,6 +30,7 @@ export default function SaveToHistory({ prediction, originalImage, addToast, onV
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           lesion_name: lesionName,
+          device_id: getDeviceId(),
           notes: notes.trim() || null,
           prediction: {
             predicted_class: prediction.predicted_class || prediction.top_class || "",

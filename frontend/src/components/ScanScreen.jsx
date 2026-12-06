@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Sun, Activity, AlertTriangle, ShieldCheck, HelpCircle, User, ChevronDown, ChevronUp } from "lucide-react";
 import { SoftAurora } from "@/components/ui/soft-aurora";
 import TechText from "@/components/ui/TechText";
@@ -53,6 +53,15 @@ export default function ScanScreen({ onAnalysisComplete, addToast }) {
   const [patientSex, setPatientSex] = useState("");
   const [anatomicalSite, setAnatomicalSite] = useState("");
   const [historyOfMelanoma, setHistoryOfMelanoma] = useState(false);
+  const completionTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (completionTimerRef.current) {
+        clearTimeout(completionTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleFilesChange = (files) => {
     setSelectedFiles(files);
@@ -84,8 +93,18 @@ export default function ScanScreen({ onAnalysisComplete, addToast }) {
     formData.append("save_to_cloud", "true");
 
     // Optional patient metadata (forwarded to Groq LPU clinical narrative)
-    if (patientAge && !isNaN(patientAge)) {
-      formData.append("age", parseInt(patientAge, 10));
+    if (patientAge !== "") {
+      const parsedAge = Number.parseInt(patientAge, 10);
+      if (Number.isNaN(parsedAge) || parsedAge < 1 || parsedAge > 120) {
+        setIsAnalyzing(false);
+        addToast?.({
+          type: "error",
+          title: "Invalid Age",
+          message: "Patient age must be between 1 and 120, or left blank.",
+        });
+        return;
+      }
+      formData.append("age", String(parsedAge));
     }
     if (patientSex) {
       formData.append("sex", patientSex);
@@ -104,12 +123,23 @@ export default function ScanScreen({ onAnalysisComplete, addToast }) {
       });
 
       if (!response.ok) {
-        throw new Error(`Analysis failed (HTTP ${response.status})`);
+        let errorMessage = `Analysis failed (HTTP ${response.status})`;
+        try {
+          const errBody = await response.json();
+          if (typeof errBody?.detail === "string") {
+            errorMessage = errBody.detail;
+          } else if (errBody?.detail?.message) {
+            errorMessage = `Image quality issue: ${errBody.detail.message}. Please retake in clear, bright lighting.`;
+          }
+        } catch {
+          // keep generic HTTP status message
+        }
+        throw new Error(errorMessage);
       }
 
       const data = await response.json();
       // Keep loader running briefly so animations finish smoothly
-      setTimeout(() => {
+      completionTimerRef.current = setTimeout(() => {
         setIsAnalyzing(false);
         if (onAnalysisComplete) {
           onAnalysisComplete(data, previewUrl);

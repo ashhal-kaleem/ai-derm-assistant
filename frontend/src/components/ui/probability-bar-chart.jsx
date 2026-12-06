@@ -2,21 +2,37 @@ import React from "react";
 import { cn } from "@/lib/utils";
 
 const CLASS_CONFIG = {
+  mel: { short: "MEL", color: "bg-red-500", text: "text-red-700", bg: "bg-red-50" },
+  bcc: { short: "BCC", color: "bg-red-500", text: "text-red-700", bg: "bg-red-50" },
+  akiec: { short: "AKIEC", color: "bg-amber-500", text: "text-amber-700", bg: "bg-amber-50" },
+  nv: { short: "NV", color: "bg-emerald-500", text: "text-emerald-700", bg: "bg-emerald-50" },
+  bkl: { short: "BKL", color: "bg-emerald-500", text: "text-emerald-700", bg: "bg-emerald-50" },
+  df: { short: "DF", color: "bg-emerald-500", text: "text-emerald-700", bg: "bg-emerald-50" },
+  vasc: { short: "VASC", color: "bg-blue-500", text: "text-blue-700", bg: "bg-blue-50" },
   "Melanoma": { short: "MEL", color: "bg-red-500", text: "text-red-700", bg: "bg-red-50" },
   "Basal Cell Carcinoma": { short: "BCC", color: "bg-red-500", text: "text-red-700", bg: "bg-red-50" },
+  "Actinic Keratoses / Bowen's Disease": { short: "AKIEC", color: "bg-amber-500", text: "text-amber-700", bg: "bg-amber-50" },
   "Actinic Keratosis": { short: "AKIEC", color: "bg-amber-500", text: "text-amber-700", bg: "bg-amber-50" },
+  "Melanocytic Nevi": { short: "NV", color: "bg-emerald-500", text: "text-emerald-700", bg: "bg-emerald-50" },
   "Melanocytic Nevus": { short: "NV", color: "bg-emerald-500", text: "text-emerald-700", bg: "bg-emerald-50" },
+  "Benign Keratosis-like Lesions": { short: "BKL", color: "bg-emerald-500", text: "text-emerald-700", bg: "bg-emerald-50" },
   "Benign Keratosis": { short: "BKL", color: "bg-emerald-500", text: "text-emerald-700", bg: "bg-emerald-50" },
   "Dermatofibroma": { short: "DF", color: "bg-emerald-500", text: "text-emerald-700", bg: "bg-emerald-50" },
+  "Vascular Lesions": { short: "VASC", color: "bg-blue-500", text: "text-blue-700", bg: "bg-blue-50" },
   "Vascular Lesion": { short: "VASC", color: "bg-blue-500", text: "text-blue-700", bg: "bg-blue-50" },
 };
 
-export const ProbabilityBarChart = ({ probabilities = {}, className }) => {
-  const normalized = Object.entries(probabilities).map(([key, val]) => {
+export const ProbabilityBarChart = ({ probabilities = [], className }) => {
+  const entries = Array.isArray(probabilities)
+    ? probabilities.map((val, idx) => [String(idx), val])
+    : Object.entries(probabilities || {});
+
+  const normalized = entries.map(([key, val]) => {
     const isObj = typeof val === "object" && val !== null;
-    const name = isObj ? (val.name || key) : key;
+    const code = isObj ? String(val.class_code || val.code || "").toLowerCase() : "";
+    const name = isObj ? (val.class_name || val.name || key) : key;
     const prob = isObj ? Number(val.probability ?? 0) : Number(val ?? 0);
-    return { key, name, prob };
+    return { key, code, name, prob: Number.isFinite(prob) ? prob : 0 };
   });
   const sorted = normalized.sort((a, b) => b.prob - a.prob);
 
@@ -32,12 +48,12 @@ export const ProbabilityBarChart = ({ probabilities = {}, className }) => {
       </div>
 
       <div className="space-y-3 pt-1">
-        {sorted.map(({ name, prob }) => {
-          const cfg = CLASS_CONFIG[name] || {
+        {sorted.map(({ code, name, prob }) => {
+          const cfg = CLASS_CONFIG[code] || CLASS_CONFIG[name] || {
             color: "bg-emerald-500",
             text: "text-emerald-700",
             bg: "bg-emerald-50",
-            short: name.slice(0, 3).toUpperCase(),
+            short: (code || name).slice(0, 4).toUpperCase(),
           };
           const percent = (prob * 100).toFixed(1);
 

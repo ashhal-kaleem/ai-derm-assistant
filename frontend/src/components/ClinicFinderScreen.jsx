@@ -134,7 +134,7 @@ export const ClinicFinderScreen = ({ addToast }) => {
                       <Building2 className="w-5 h-5" />
                     </div>
                     <span className="text-[11px] font-mono bg-emerald-100/70 text-emerald-800 font-bold px-2.5 py-0.5 rounded-full">
-                      {clinic.distance_km ? `${clinic.distance_km.toFixed(1)} km` : "Nearby"}
+                      {clinic.distance_km != null ? `${clinic.distance_km.toFixed(1)} km` : "Nearby"}
                     </span>
                   </div>
 

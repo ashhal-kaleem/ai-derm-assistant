@@ -1,7 +1,6 @@
-"""Explainable AI renderer for occlusion-sensitivity maps."""
+"""Explainable AI renderer for class activation / saliency heatmaps."""
 
 import io
-from typing import Optional
 import cv2
 cv2.setNumThreads(1)
 import numpy as np

@@ -9,7 +9,6 @@ Verifies:
 """
 
 import numpy as np
-import pytest
 from PIL import Image
 
 from src.services.quality_service import assess_image_quality, compute_skin_presence

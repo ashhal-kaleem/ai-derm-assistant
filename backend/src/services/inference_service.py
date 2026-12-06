@@ -1,4 +1,4 @@
-"""Inference service coordinating ONNX runtime, calibration, and occlusion sensitivity."""
+"""Inference service coordinating ONNX runtime, calibration, and analytical CAM."""
 
 import time
 from typing import Optional
@@ -105,7 +105,7 @@ class InferenceService:
         else:
             routing_zone = "yellow"
         
-        # 6. Generate occlusion-sensitivity explainability heatmap overlay
+        # 6. Generate analytical CAM explainability heatmap overlay
         rgb_array = np.array(image.convert("RGB"), dtype=np.uint8)
         cam_2d = activation_map
             

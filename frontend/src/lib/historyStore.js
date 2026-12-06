@@ -4,6 +4,22 @@
 // Thumbnails are kept here too because the backend only stores a truncated image string.
 
 const KEY = "dermassist.tracked_lesions.v1";
+const DEVICE_KEY = "dermassist.device_id.v1";
+
+export function getDeviceId() {
+  try {
+    let id = localStorage.getItem(DEVICE_KEY);
+    if (!id) {
+      id = typeof crypto !== "undefined" && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+      localStorage.setItem(DEVICE_KEY, id);
+    }
+    return id;
+  } catch {
+    return null;
+  }
+}
 
 export function loadTracked() {
   try {

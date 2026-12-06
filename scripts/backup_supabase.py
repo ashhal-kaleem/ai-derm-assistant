@@ -73,12 +73,21 @@ def prune_old_backups(backup_dir: Path, retention_days: int = 30) -> None:
             logger.warning(f"Failed to prune {p.name}: {exc}")
 
 
-def run_backup(output_dir: Optional[Path] = None, retention_days: int = 30) -> Path:
+def run_backup(
+    output_dir: Optional[Path] = None,
+    retention_days: int = 30,
+    allow_mock: bool = False,
+) -> Path:
     """Execute full database backup."""
     supabase_url = os.getenv("SUPABASE_URL")
     supabase_key = os.getenv("SUPABASE_KEY")
 
     if not supabase_url or not supabase_key:
+        if not allow_mock:
+            raise RuntimeError(
+                "SUPABASE_URL and SUPABASE_KEY must be configured to run database backup "
+                "(pass --allow-mock for local dry-run verification)."
+            )
         logger.warning("SUPABASE_URL or SUPABASE_KEY not configured. Running mock/local verification.")
         payload = {
             "metadata": {
@@ -138,8 +147,17 @@ def run_backup(output_dir: Optional[Path] = None, retention_days: int = 30) -> P
 
 
 if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Daily Supabase backup for DermAssist AI")
+    parser.add_argument(
+        "--allow-mock",
+        action="store_true",
+        help="Write a local empty mock backup when Supabase credentials are unset.",
+    )
+    args = parser.parse_args()
     try:
-        run_backup()
+        run_backup(allow_mock=args.allow_mock)
         sys.exit(0)
     except Exception as e:
         logger.error(f"Database backup failed: {e}")

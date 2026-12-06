@@ -15,7 +15,7 @@ async def lifespan(app: FastAPI):
     settings = get_settings()
     logger.info("Initializing DermAssist AI Engine...")
     
-    # Warmup ONNX engine with synthetic 224x224 input
+    # Warmup ONNX engine with synthetic INPUT_SIZE x INPUT_SIZE input
     try:
         service = get_inference_service()
         dummy_img = Image.new("RGB", (settings.INPUT_SIZE, settings.INPUT_SIZE), color=(128, 128, 128))

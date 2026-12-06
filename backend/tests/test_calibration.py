@@ -1,7 +1,6 @@
 """Automated calibration test suite verifying temperature scaling and ECE."""
 
 import numpy as np
-import pytest
 
 from src.core.calibration import (
     apply_temperature_scaling,

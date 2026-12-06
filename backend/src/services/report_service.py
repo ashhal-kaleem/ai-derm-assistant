@@ -120,26 +120,34 @@ class ReportService:
         story.append(HRFlowable(width="100%", thickness=1.5, color=colors.HexColor("#0D47A1"), spaceAfter=10, spaceBefore=4))
 
         # 2. Key Findings Summary Table
-        class_name = prediction.get("class_name") or prediction.get("top_name") or "Skin Lesion"
+        is_abstained = prediction.get("is_actionable") is False
+        raw_class_name = prediction.get("class_name") or prediction.get("top_name") or "Skin Lesion"
+        class_name = "Inconclusive — Dermatologist Review Needed" if is_abstained else raw_class_name
         class_code = (prediction.get("predicted_class") or prediction.get("top_class") or "unk").upper()
         conf = float(prediction.get("confidence") or prediction.get("calibrated_confidence") or 0.0)
-        risk_level = str(prediction.get("risk_level") or "green").lower()
+        risk_level = str(prediction.get("risk_level") or ("yellow" if is_abstained else "green")).lower()
         risk_label = prediction.get("risk_label") or ("See doctor urgently" if risk_level == "red" else ("Monitor" if risk_level == "yellow" else "Benign"))
+        uncertainty_text = str(prediction.get("uncertainty") or ("High" if is_abstained else "Low")).capitalize()
 
         badge_color = "#D32F2F" if risk_level == "red" else ("#FBC02D" if risk_level == "yellow" else "#388E3C")
+        safe_class_name = html.escape(str(class_name))
+        safe_class_code = html.escape(str(class_code))
+        safe_risk_label = html.escape(str(risk_label).upper())
+        safe_uncertainty = html.escape(uncertainty_text)
+        lesion_cell = f"<b>{safe_class_name}</b>" if is_abstained else f"<b>{safe_class_name}</b> ({safe_class_code})"
 
         summary_data = [
             [
                 Paragraph("<b>Predicted Lesion:</b>", self.body_style),
-                Paragraph(f"<b>{class_name}</b> ({class_code})", self.body_style),
+                Paragraph(lesion_cell, self.body_style),
                 Paragraph("<b>Risk Triage:</b>", self.body_style),
-                Paragraph(f"<font color='{badge_color}'><b>● {risk_label.upper()}</b></font>", self.body_style),
+                Paragraph(f"<font color='{badge_color}'><b>● {safe_risk_label}</b></font>", self.body_style),
             ],
             [
                 Paragraph("<b>Calibrated Confidence:</b>", self.body_style),
                 Paragraph(f"<b>{conf * 100:.1f}%</b> (Temperature-Scaled)", self.body_style),
                 Paragraph("<b>Uncertainty Level:</b>", self.body_style),
-                Paragraph(f"<b>{str(prediction.get('uncertainty', 'Low')).capitalize()}</b>", self.body_style),
+                Paragraph(f"<b>{safe_uncertainty}</b>", self.body_style),
             ]
         ]
         summary_table = Table(summary_data, colWidths=[1.8 * inch, 2.0 * inch, 1.4 * inch, 2.0 * inch])
@@ -153,12 +161,12 @@ class ReportService:
         story.append(summary_table)
         story.append(Spacer(1, 10))
 
-        # 3. Visual Evidence (Photo + occlusion-sensitivity heatmap side-by-side)
+        # 3. Visual Evidence (Photo + analytical CAM heatmap side-by-side)
         orig_img_flow = self._prepare_image_flowable(original_image_b64 or prediction.get("image_b64"))
         heat_img_flow = self._prepare_image_flowable(heatmap_b64 or prediction.get("heatmap_b64") or prediction.get("saliency_heatmap_base64"))
 
         if orig_img_flow or heat_img_flow:
-            story.append(Paragraph("Visual Evidence & Explainability (Occlusion Sensitivity)", self.heading_style))
+            story.append(Paragraph("Visual Evidence & Explainability (Class Activation Mapping)", self.heading_style))
             img_row = []
             img_labels = []
             if orig_img_flow:

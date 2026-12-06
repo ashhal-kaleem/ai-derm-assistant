@@ -97,6 +97,7 @@ class CreateHistoryRequest(BaseModel):
     prediction: Dict[str, Any]
     image_b64: Optional[str] = None
     notes: Optional[str] = None
+    device_id: Optional[str] = Field(None, max_length=128)
 
 
 class CreateHistoryResponse(BaseModel):

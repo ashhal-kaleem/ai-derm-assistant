@@ -18,19 +18,37 @@ class HistoryService:
         self.client = client or SupabaseCloudClient()
         self._lesion_store: Dict[str, Any] = {}
         self._store_lock = threading.Lock()
+        self._cached_head_version: Optional[str] = None
+
+    def _resolve_head_version(self) -> str:
+        if self._cached_head_version is not None:
+            return self._cached_head_version
+        if os.getenv("DISABLE_HEAD_V2"):
+            self._cached_head_version = "base-head"
+            return self._cached_head_version
+        model_path = get_settings().MODEL_PATH
+        candidates = [
+            os.path.join(os.path.dirname(model_path), "head_v2.json"),
+            os.path.join(os.path.dirname(__file__), "..", "..", "checkpoints", "head_v2.json"),
+        ]
+        head_version = "base-head"
+        for head_path in candidates:
+            if os.path.exists(head_path):
+                with open(head_path, "rb") as handle:
+                    head_version = hashlib.sha256(handle.read()).hexdigest()[:16]
+                break
+        self._cached_head_version = head_version
+        return head_version
 
     def record_scan(
         self,
         prediction: PredictionResult,
         image_bytes: bytes,
-        heatmap_bytes: Optional[bytes] = None
+        heatmap_bytes: Optional[bytes] = None,
+        head_version: Optional[str] = None,
     ) -> ScanRecord:
         """Upload media to Supabase storage and persist scan record in PostgreSQL."""
-        head_path = os.path.join(os.path.dirname(__file__), "..", "..", "checkpoints", "head_v2.json")
-        head_version = "base-head"
-        if os.path.exists(head_path):
-            with open(head_path, "rb") as handle:
-                head_version = hashlib.sha256(handle.read()).hexdigest()[:16]
+        resolved_head_version = head_version or self._resolve_head_version()
         record = ScanRecord(
             predicted_class=prediction.top_class,
             raw_confidence=prediction.raw_confidence,
@@ -42,7 +60,7 @@ class HistoryService:
             gemini_summary=prediction.clinical_summary or prediction.gemini_summary,
             image_sha256=hashlib.sha256(image_bytes).hexdigest(),
             model_version=get_settings().MODEL_VERSION,
-            head_version=head_version,
+            head_version=resolved_head_version,
             routing_zone=prediction.routing_zone,
             inference_ms=prediction.inference_ms,
         )
@@ -56,7 +74,7 @@ class HistoryService:
         )
         record.image_url = image_url or ""
 
-        # 2. Upload occlusion-sensitivity heatmap if present
+        # 2. Upload analytical CAM heatmap if present
         if heatmap_bytes:
             heatmap_url = self.client.upload_media(
                 file_bytes=heatmap_bytes,
@@ -122,14 +140,18 @@ class HistoryService:
         lesion_name: str,
         prediction: Dict[str, Any],
         image_b64: Optional[str] = None,
-        notes: Optional[str] = None
+        notes: Optional[str] = None,
+        device_id: Optional[str] = None,
     ) -> Dict[str, str]:
         """Record a new longitudinal visit for a named lesion."""
         visit_id = str(uuid.uuid4())
-        # Deterministic lesion_id: SHA-256 of normalized name (stable across restarts)
+        # Deterministic lesion_id: scoped by device_id when supplied to avoid
+        # cross-user collisions on common names while remaining stable per device.
         normalized = lesion_name.lower().strip()
-        lesion_id = "lesion_" + hashlib.sha256(normalized.encode()).hexdigest()[:12]
-        
+        scope_key = f"{device_id.strip()}::{normalized}" if (device_id and device_id.strip()) else normalized
+        lesion_id = "lesion_" + hashlib.sha256(scope_key.encode()).hexdigest()[:12]
+        safe_thumb = image_b64 if (image_b64 and len(image_b64) <= 65536) else None
+
         visit_row = {
             "visit_id": visit_id,
             "lesion_id": lesion_id,
@@ -140,9 +162,11 @@ class HistoryService:
             "confidence": float(prediction.get("confidence") or prediction.get("calibrated_confidence", 0.0)),
             "risk_level": prediction.get("risk_level", "green"),
             "risk_label": prediction.get("risk_label", "Benign"),
-            "image_thumb": image_b64[:120] if image_b64 else None,
+            "image_thumb": safe_thumb,
             "llm_explanation": prediction.get("llm_explanation") or prediction.get("clinical_summary"),
-            "notes": notes
+            "notes": notes,
+            "change_detected": False,
+            "change_reasons": [],
         }
         
         with self._store_lock:

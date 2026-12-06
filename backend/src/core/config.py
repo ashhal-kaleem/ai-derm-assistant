@@ -1,3 +1,4 @@
+from pathlib import Path
 from functools import lru_cache
 from typing import Any, List, Optional
 from pydantic import Field, field_validator
@@ -47,7 +48,7 @@ class Settings(BaseSettings):
         return ["*"]
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=str(Path(__file__).resolve().parents[2] / ".env"),
         env_file_encoding="utf-8",
         extra="ignore"
     )

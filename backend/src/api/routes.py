@@ -3,7 +3,7 @@ import io
 import logging
 import os
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 from PIL import Image, ImageOps
 
 from starlette.concurrency import run_in_threadpool
@@ -37,7 +37,6 @@ from src.api.schemas import (
     FeedbackResponse,
 )
 from src.domain.models import (
-    FeedbackType,
     PredictionResult,
     RiskLevel,
     categorize_uncertainty,
@@ -100,7 +99,7 @@ def health_check():
     return HealthResponse(
         status="healthy" if onnx_loaded else "degraded",
         onnx_model_loaded=onnx_loaded,
-        groq_configured=bool(os.environ.get("GROQ_API_KEY")),
+        groq_configured=bool(get_settings().GROQ_API_KEY or os.environ.get("GROQ_API_KEY")),
         supabase_configured=supabase_ok,
         timestamp=datetime.now(timezone.utc).isoformat(),
     )
@@ -120,7 +119,7 @@ async def predict_lesion(
     history_service: HistoryService = Depends(get_history_service),
 ):
     """
-        Run EfficientNet-B4 ONNX inference, temperature calibration, and occlusion-sensitivity visualization.
+    Run EfficientNet-B4 ONNX inference, temperature calibration, and analytical CAM visualization.
     Conforms directly to PRD v2.0 mobile contract.
     """
     if not file.content_type or not file.content_type.startswith("image/"):
@@ -152,8 +151,8 @@ async def predict_lesion(
         # full-resolution heatmap overlay. The model only sees 380x380, so
         # cap the working image size; predictions are unaffected.
         image.thumbnail((MAX_IMAGE_SIDE, MAX_IMAGE_SIDE), Image.Resampling.BILINEAR)
-    except Exception as exc:
-        logger.error(f"Failed to decode image: {exc}", exc_info=True)
+    except Exception:
+        logger.exception("Failed to decode image")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Failed to decode image. Please ensure it is a valid, uncorrupted JPEG/PNG image.",
@@ -229,20 +228,24 @@ async def predict_lesion(
                 "by a dermatologist."
             )
 
-    # 3. Base64 encode occlusion-sensitivity heatmap
+    # 3. Base64 encode analytical CAM heatmap
     heatmap_b64 = None
     if prediction.saliency_heatmap_bytes:
         heatmap_b64 = base64.b64encode(prediction.saliency_heatmap_bytes).decode("utf-8")
 
-    # 4. Optional cloud persistence
+    # 4. Optional cloud persistence (re-encode sanitized RGB image to strip EXIF/GPS metadata)
     saved_record = None
     if save_to_cloud:
         try:
+            clean_buf = io.BytesIO()
+            image.convert("RGB").save(clean_buf, format="JPEG", quality=90)
+            sanitized_bytes = clean_buf.getvalue()
             saved_record = await run_in_threadpool(
                 history_service.record_scan,
                 prediction=prediction,
-                image_bytes=contents,
+                image_bytes=sanitized_bytes,
                 heatmap_bytes=prediction.saliency_heatmap_bytes,
+                head_version=inference_service.engine.head_version,
             )
         except Exception as exc:
             logger.warning(f"Cloud persistence failed (non-fatal): {exc}")
@@ -327,8 +330,8 @@ def generate_pdf_report(
             history=payload.history,
         )
         return PDFReportResponse(pdf_b64=pdf_b64)
-    except Exception as exc:
-        logger.error(f"PDF generation failed: {exc}", exc_info=True)
+    except Exception:
+        logger.exception("PDF generation failed")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="PDF generation failed. Please try again later.",
@@ -359,6 +362,7 @@ def create_longitudinal_visit(
         prediction=payload.prediction,
         image_b64=payload.image_b64,
         notes=payload.notes,
+        device_id=payload.device_id,
     )
     return CreateHistoryResponse(visit_id=res["visit_id"], lesion_id=res["lesion_id"])
 

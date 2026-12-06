@@ -26,6 +26,7 @@ class SupabaseCloudClient:
         self.key = key or os.getenv("SUPABASE_KEY", "")
         self.client: Optional[Any] = None
         self._memory_store: List[Dict[str, Any]] = []
+        self._feedback_store: List[Dict[str, Any]] = []
         self._init_client()
 
     def __repr__(self) -> str:
@@ -134,3 +135,31 @@ class SupabaseCloudClient:
             except Exception as e:
                 logger.error(f"Database fetch lesion_timeline error: {e}")
         return []
+
+    def insert_feedback(self, feedback_data: Dict[str, Any]) -> Dict[str, Any]:
+        """Persist a user screening feedback signal to Supabase 'feedback' table."""
+        if self.client is not None:
+            try:
+                response = self.client.table("feedback").insert(feedback_data).execute()
+                if response.data and len(response.data) > 0:
+                    return response.data[0]
+            except Exception as e:
+                logger.warning(f"Feedback persistence error (falling back to memory): {e}")
+        self._feedback_store.append(feedback_data)
+        return feedback_data
+
+    def fetch_feedback(self, limit: int = 5000) -> List[Dict[str, Any]]:
+        """Fetch persisted feedback records from Supabase for startup rehydration."""
+        if self.client is not None:
+            try:
+                response = (
+                    self.client.table("feedback")
+                    .select("feedback,predicted_class,corrected_class")
+                    .order("created_at", desc=True)
+                    .limit(limit)
+                    .execute()
+                )
+                return response.data or []
+            except Exception as e:
+                logger.warning(f"Feedback fetch error (falling back to memory): {e}")
+        return list(self._feedback_store)

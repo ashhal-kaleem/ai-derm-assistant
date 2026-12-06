@@ -78,6 +78,39 @@ def test_feedback_service_validates_class_names():
         pass
 
 
+def test_feedback_service_persists_and_rehydrates_from_client():
+    """Verify FeedbackService writes to and rehydrates from its cloud client."""
+    from src.services.feedback_service import FeedbackService
+
+    class FakeCloudClient:
+        def __init__(self):
+            self.rows = []
+
+        @property
+        def is_connected(self):
+            return True
+
+        def insert_feedback(self, data):
+            self.rows.append(data)
+            return data
+
+        def fetch_feedback(self):
+            return list(self.rows)
+
+    cloud = FakeCloudClient()
+    svc1 = FeedbackService(client=cloud)
+    svc1.record("INCORRECT", "nv", "mel")
+    svc1.record("CORRECT", "bcc")
+    assert len(cloud.rows) == 2
+
+    # Simulate process restart with a fresh FeedbackService instance
+    svc2 = FeedbackService(client=cloud)
+    summary = svc2.summary()
+    assert summary["total"] == 2
+    assert summary["counts"] == {"INCORRECT": 1, "CORRECT": 1}
+    assert summary["incorrect_class_pairs"] == {"nv->mel": 1}
+
+
 def test_report_service_abstention_and_xml_escaping():
     """Verify PDF generation handles abstained scans and XML special characters safely."""
     from src.services.report_service import ReportService

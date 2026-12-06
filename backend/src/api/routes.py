@@ -19,6 +19,11 @@ from src.api.dependencies import (
     verify_admin_access,
 )
 from src.core.config import get_settings
+from src.core.rate_limit import (
+    enforce_predict_rate_limit,
+    enforce_report_rate_limit,
+    enforce_summary_rate_limit,
+)
 from src.core.security import validate_image_payload
 from src.api.schemas import (
     ClassProbabilityResponse,
@@ -117,6 +122,7 @@ async def predict_lesion(
     inference_service: InferenceService = Depends(get_inference_service),
     groq_service: GroqService = Depends(get_groq_service),
     history_service: HistoryService = Depends(get_history_service),
+    _rate_limited: None = Depends(enforce_predict_rate_limit),
 ):
     """
     Run EfficientNet-B4 ONNX inference, temperature calibration, and analytical CAM visualization.
@@ -320,6 +326,7 @@ def feedback_summary(
 def generate_pdf_report(
     payload: PDFReportRequest,
     report_service: ReportService = Depends(get_report_service),
+    _rate_limited: None = Depends(enforce_report_rate_limit),
 ):
     """
     Generate downloadable vector PDF clinical report for patient-to-doctor consultations.
@@ -412,6 +419,7 @@ def find_nearby_clinics(
 async def generate_summary_endpoint(
     payload: ClinicalSummaryRequest,
     groq_service: GroqService = Depends(get_groq_service),
+    _rate_limited: None = Depends(enforce_summary_rate_limit),
 ):
     """
     Generate real-time doctor-ready clinical interpretation using Groq LPU (llama-3.3-70b-versatile).

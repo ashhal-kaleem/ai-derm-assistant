@@ -51,15 +51,19 @@ def get_groq_service() -> GroqService:
 
 
 @lru_cache()
-def get_history_service() -> HistoryService:
+def get_supabase_client() -> SupabaseCloudClient:
     settings = get_settings()
-    repo = SupabaseCloudClient(url=settings.SUPABASE_URL, key=settings.SUPABASE_KEY)
-    return HistoryService(client=repo)
+    return SupabaseCloudClient(url=settings.SUPABASE_URL, key=settings.SUPABASE_KEY)
+
+
+@lru_cache()
+def get_history_service() -> HistoryService:
+    return HistoryService(client=get_supabase_client())
 
 
 @lru_cache()
 def get_feedback_service() -> FeedbackService:
-    return FeedbackService()
+    return FeedbackService(client=get_supabase_client())
 
 
 @lru_cache()

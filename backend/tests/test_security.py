@@ -156,3 +156,36 @@ def test_api_docs_lockdown():
     assert app.docs_url is None
     assert app.redoc_url is None
     assert app.openapi_url is None
+
+
+def test_cors_does_not_default_to_wildcard():
+    """Verify ALLOWED_ORIGINS no longer defaults to wildcard '*'."""
+    settings = get_settings()
+    assert "*" not in settings.ALLOWED_ORIGINS
+
+
+def test_predict_rate_limiting(client):
+    """Verify /predict enforces per-IP rate limiting and returns 429 with Retry-After."""
+    from src.core.rate_limit import rate_limiter
+
+    settings = get_settings()
+    original_limit = settings.PREDICT_RATE_LIMIT_PER_MINUTE
+    rate_limiter.reset()
+    try:
+        settings.PREDICT_RATE_LIMIT_PER_MINUTE = 2
+        for _ in range(2):
+            res = client.post(
+                "/predict",
+                files={"file": ("bad.pdf", io.BytesIO(b"not-an-image"), "application/pdf")},
+            )
+            assert res.status_code == 400
+
+        blocked = client.post(
+            "/predict",
+            files={"file": ("bad.pdf", io.BytesIO(b"not-an-image"), "application/pdf")},
+        )
+        assert blocked.status_code == 429
+        assert "Retry-After" in blocked.headers
+    finally:
+        settings.PREDICT_RATE_LIMIT_PER_MINUTE = original_limit
+        rate_limiter.reset()

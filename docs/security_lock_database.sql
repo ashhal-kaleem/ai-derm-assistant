@@ -10,11 +10,16 @@ ALTER TABLE IF EXISTS public.scans FORCE ROW LEVEL SECURITY;
 ALTER TABLE IF EXISTS public.lesion_visits ENABLE ROW LEVEL SECURITY;
 ALTER TABLE IF EXISTS public.lesion_visits FORCE ROW LEVEL SECURITY;
 
+ALTER TABLE IF EXISTS public.feedback ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.feedback FORCE ROW LEVEL SECURITY;
+
 -- 2. Drop dangerous public update and delete policies
 DROP POLICY IF EXISTS "Allow public update to scans" ON public.scans;
 DROP POLICY IF EXISTS "Allow public delete from scans" ON public.scans;
 DROP POLICY IF EXISTS "Allow public update to lesion_visits" ON public.lesion_visits;
 DROP POLICY IF EXISTS "Allow public delete from lesion_visits" ON public.lesion_visits;
+DROP POLICY IF EXISTS "Allow public update to feedback" ON public.feedback;
+DROP POLICY IF EXISTS "Allow public delete from feedback" ON public.feedback;
 
 -- 3. Verify / Recreate explicit immutable append-only policies
 DROP POLICY IF EXISTS "Allow public read access to scans" ON public.scans;

@@ -93,3 +93,22 @@ ALTER TABLE public.lesion_visits ADD COLUMN IF NOT EXISTS change_detected BOOLEA
 ALTER TABLE public.lesion_visits ADD COLUMN IF NOT EXISTS change_reasons JSONB DEFAULT '[]'::jsonb;
 CREATE INDEX IF NOT EXISTS idx_scans_image_sha256 ON public.scans (image_sha256);
 CREATE INDEX IF NOT EXISTS idx_scans_model_version ON public.scans (model_version);
+
+-- 7. Durable User Feedback Table (append-only)
+CREATE TABLE IF NOT EXISTS public.feedback (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    feedback TEXT NOT NULL,
+    predicted_class TEXT NOT NULL,
+    corrected_class TEXT,
+    created_at TIMESTAMPTZ DEFAULT TIMEZONE('utc', NOW())
+);
+
+CREATE INDEX IF NOT EXISTS idx_feedback_created_at ON public.feedback (created_at DESC);
+ALTER TABLE public.feedback ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.feedback FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Allow public read access to feedback" ON public.feedback;
+CREATE POLICY "Allow public read access to feedback" ON public.feedback FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Allow public insert to feedback" ON public.feedback;
+CREATE POLICY "Allow public insert to feedback" ON public.feedback FOR INSERT WITH CHECK (true);
+DROP POLICY IF EXISTS "Allow public update to feedback" ON public.feedback;
+DROP POLICY IF EXISTS "Allow public delete from feedback" ON public.feedback;

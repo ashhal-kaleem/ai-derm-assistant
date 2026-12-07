@@ -11,7 +11,7 @@
 ## 🧭 1. Project Snapshot & Runtime State
 - **Core Purpose:** Calibrated, explainable, ultra-lightweight skin lesion diagnostic assistant with zero patient leakage and sub-250ms ONNX inference.
 - **Current Honest State:** Phase 4 completed (Decoupled Vercel Frontend + Render Backend, 19 tests verified exit code 0).
-- **Active Working Branch:** `main`
+- **Active Working Branch:** `Dev` (contributions go via fork + PR to `main`)
 - **Local Dev Environment:**
   | Service | Host / Port | Status | Verification Command |
   |---|---|---|---|
@@ -33,7 +33,8 @@ Canonical project nouns to eliminate semantic drift, schema naming bugs, and LLM
 - **Image**: Specific photographic record identified by `image_id` (a single lesion can have multiple images).
 - **Diagnosis**: 7 canonical classes (`akiec`, `bcc`, `bkl`, `df`, `mel`, `nv`, `vasc`).
 - **Temperature ($T^*$)**: Scalar parameter for probability calibration.
-- **Grad-CAM**: Gradient-weighted Class Activation Mapping saliency heatmap.
+- **Occlusion map**: saliency heatmap from masking 4x4 image patches on the EfficientNetV2-S member.
+- **v3 ensemble**: production model (ConvNeXt-V2-T, EfficientNetV2-S, EVA02-S) with metadata, T=0.5973, melanoma threshold 0.34.
 
 ---
 
@@ -143,7 +144,7 @@ Every task follows a strict 4-step atomic verification cycle:
 - Transport & HTTPS Everywhere: Added `security_headers_and_https_middleware` enforcing HSTS (2 years, subdomains, preload), X-Content-Type-Options `nosniff`, X-Frame-Options `DENY`, Referrer-Policy, CSP, and automated 301 HTTPS redirection for `x-forwarded-proto: http`. Configured edge security headers in `frontend/vercel.json`.
 - CORS Hardening: Disallowed `allow_credentials=True` when wildcard `*` origins are used to comply with W3C/Fetch standards and prevent CSRF/credential leakage.
 - Admin Surface & Docs Lockdown: Confirmed zero rogue admin pages; locked `/docs`, `/redoc`, and `/openapi.json` in production unless explicitly enabled via `ENABLE_DOCS`. Gated administrative endpoints (`/feedback/summary`) behind `X-Admin-Key` with constant-time verification.
-- Password Hashing Utility: Implemented OWASP-compliant `scrypt` salted password hashing with `hmac.compare_digest` in `backend/src/core/security.py`.
+- Password Hashing Utility: removed on 2026-11-21 (no route used it; the app has no user login by decision).
 - Database Lockdown: Fixed `docs/supabase_schema.sql` by dropping dangerous public UPDATE and DELETE policies. Created `docs/security_lock_database.sql` for live RLS lockdown and restricted Storage buckets to validated image MIME types (15MB cap).
 - Daily Backup System: Created `scripts/backup_supabase.py` with 30-day retention pruning and `.github/workflows/daily_backup.yml` running every midnight UTC (`0 0 * * *`).
 - Upload Security: Added magic byte verification and 15MB file cap with Pillow decompression bomb protection (`MAX_IMAGE_PIXELS <= 25,000,000`). Sanitized API error outputs.
@@ -153,3 +154,31 @@ Every task follows a strict 4-step atomic verification cycle:
 - Feature 1 (Skin Detection in Monitoring Mode): Implemented multi-phototype (Fitzpatrick I-VI) YCrCb + HSV skin chromophore detection in `quality_service.py`. Records `skin_detected` and `skin_fraction` in quality telemetry without altering image acceptance decisions (zero false rejections).
 - Feature 2 (Patient Metadata Integration): Added optional clinical context fields (`age`, `sex`, `anatomical_site`, `history_of_melanoma`) in `/predict`, request schemas, and frontend `ScanScreen.jsx` collapsible accordion. Formatted into Groq prompt under segregated `Patient-Reported Context` with explicit rule forbidding model risk/prediction overrides. Missing metadata preserves baseline behavior with zero PII logging or persistence.
 - Verification: Added `test_skin_detection.py` (5 tests) and `test_patient_metadata.py` (4 tests); full test suite passed 40/40 tests (exit code 0); frontend lint passed with 0 errors; production build succeeded in 1.13s (exit code 0).
+
+## 2026-11-21 v3 Ensemble Rebuild (branch Dev)
+- Replaced the EfficientNet-B4 model with the v3 three-model ensemble (ConvNeXt-V2-T@384, EfficientNetV2-S@384, EVA02-S@336), each using image + 19 metadata features. Weights in `backend/checkpoints/v3/` (Git LFS), config `model_v3.json`, training/export code in `training/v3/`.
+- v3 test split (1,975 images, lesion-disjoint). With the 0.34 melanoma threshold (what the backend serves): accuracy 83.6%, balanced accuracy 74.9%, macro F1 0.758, melanoma recall 85.3%, malignant AUC 0.950. Without the threshold (plain argmax): accuracy 85.6%, balanced accuracy 75.8%, macro F1 0.772.
+- Removed the legacy engine, `efficientnet_b4_ham10000.onnx`, `head_v2.json`, old training notebooks and core re-export shims.
+- Verification: backend output matches training logits on 21 test images (21/21 same class, max logit diff 0.005).
+- EVA02-S now runs as dynamic INT8 (`eva02_small_int8.onnx`, made by `training/v3/quantize_onnx.py`); ConvNeXt and EffNet stay fp32. Each TTA view runs as its own ONNX call. Full test re-run of the backend config (EVA02 INT8, 4 views): accuracy 83.6%, balanced accuracy 75.4%, macro F1 0.762, melanoma recall 85.3%, AUC 0.950 (no loss vs fp32).
+- Measured on 2 CPU cores: peak RAM 439 MB (was 795 MB, Render limit 512 MB); ~6.4 s per prediction including the 4x4 occlusion heatmap (~3.1 s model, ~3.3 s heatmap). The 500 ms target is not met; latency work is still open.
+
+## 2026-11-21 Backend production hardening (branch Dev)
+- Decisions (Fardin): no user login/auth; every uploaded scan is saved to Supabase directly, no consent prompt.
+- Load protection: one model run at a time (`MAX_CONCURRENT_PREDICTIONS=1`, queue wait 30 s then 503) so parallel requests cannot exceed 512 MB; per-IP rate limit 10/min on `/predict` and `/clinical-summary` (429). In-process only; needs a shared store for more than one instance.
+- Admin routes fail closed (503) when `ADMIN_API_KEY` is unset. Upload read is capped at `MAX_UPLOAD_SIZE_MB` (413). Inference errors no longer leak exception text.
+- Removed `load_dotenv(override=True)` from the Supabase client (it overrode real env vars). Settings read `.env` themselves.
+- Groq: 8 s timeout, no SDK retries, failures logged; prompt no longer poses as a dermatologist and always tells the patient to confirm with one. Old models (`llama-3.3-70b-versatile`, `llama-3.1-8b-instant`, `gemma2-9b-it`) were shut down by Groq. Now `openai/gpt-oss-120b` with fallback `openai/gpt-oss-20b` (Fardin 2026-11-22: best model within free limits). Free plan per model: 30 RPM, 1K RPD, 8K TPM, 200K TPD (console.groq.com/docs/rate-limits). Calls use reasoning_effort=low, hidden reasoning, max 400 completion tokens.
+- Clinic search: 10 s per Overpass mirror (was 25 s), 10-minute cache.
+- Logging with request id (`X-Request-ID`) and an access log of method, path, status, ms (no bodies or query strings).
+- Removed legacy: all `/api/v1/*` duplicate routes (frontend uses plain paths), v1 response fields except `probabilities`, `clinical-summary` moved to `/clinical-summary`; training-only code (`domain/dataset.py`, temperature fitting, ECE), unused password hashing, unused `LesionVisit`/`LesionEntity`, `APP_HOST`/`APP_PORT`, `backend/render.yaml` (root `render.yaml` is the one Render reads); deps `scipy`, `pandas`, `huggingface-hub`; internal `gemini_summary` field (DB column keeps its old name for now).
+- Deploy: pinned `requirements.txt` (runtime) + `requirements-dev.txt` (pytest, httpx); Dockerfile uses `$PORT`, non-root user, HEALTHCHECK, fails the build on LFS pointer files; Render build also fails on LFS pointers; `.dockerignore` excludes `.env`. CI: `.github/workflows/backend-tests.yml` runs pytest with LFS checkout.
+- Still open: Supabase tables/bucket are publicly readable (RLS allows public SELECT, bucket public); `GET /history` lists every user's scans; lesion ids come from the lesion name; Groq model choice; hosting plan; latency.
+
+## 2026-11-22 Hosting moved to Vercel (branch production)
+- Render account was suspended; backend moves to Vercel serverless (runs only on request, Hobby plan). Fardin chose this to keep the bill as low as possible.
+- Added `backend/pyproject.toml` (`[tool.vercel] entrypoint = "src.api.main:app"`, build script `scripts/check_models.py` that fails on missing models or Git LFS pointers), `backend/vercel.json` (maxDuration 60 s, tests/scripts excluded from the function), `backend/.vercelignore`, `backend/.python-version` (3.12). Vercel project Root Directory = `backend`, Git LFS must be enabled in the Vercel project.
+- Upload cap is now 4 MB (Vercel request body limit 4.5 MB on Hobby).
+- Removed Render/Docker files: `render.yaml`, `backend/Dockerfile`, `backend/.dockerignore`, `.github/workflows/keepalive.yml` (pinging a serverless function only burns invocations).
+- Vercel Hobby limits (docs, Nov 2026): 2 GB / 1 vCPU, 300 s max duration, Python bundle 500 MB (large functions beta up to 5 GB). Cold starts reload the ~213 MB of models. Latency on 1 vCPU not measured yet.
+- Dependencies: Vercel installs from `backend/pyproject.toml` when it exists (an empty `[project]` left FastAPI uninstalled), so runtime pins moved there and `backend/requirements.txt` was removed. Tests: `uv pip install -r pyproject.toml -r requirements-dev.txt`.

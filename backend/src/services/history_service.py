@@ -6,9 +6,18 @@ import os
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
-from src.core.config import get_settings
 from src.domain.models import PredictionResult, ScanRecord
 from src.infrastructure.supabase_client import SupabaseCloudClient
+
+
+def _active_model_versions():
+    """(model_version, config hash) of the engine actually serving predictions."""
+    try:
+        from src.api.dependencies import get_onnx_engine
+        engine = get_onnx_engine()
+        return engine.model_version, engine.head_version
+    except Exception:
+        return "unknown", "unknown"
 
 
 class HistoryService:
@@ -18,28 +27,6 @@ class HistoryService:
         self.client = client or SupabaseCloudClient()
         self._lesion_store: Dict[str, Any] = {}
         self._store_lock = threading.Lock()
-        self._cached_head_version: Optional[str] = None
-
-    def _resolve_head_version(self) -> str:
-        if self._cached_head_version is not None:
-            return self._cached_head_version
-        if os.getenv("DISABLE_HEAD_V2"):
-            self._cached_head_version = "base-head"
-            return self._cached_head_version
-        model_path = get_settings().MODEL_PATH
-        candidates = [
-            os.path.join(os.path.dirname(model_path), "head_v2.json"),
-            os.path.join(os.path.dirname(__file__), "..", "..", "checkpoints", "head_v2.json"),
-        ]
-        head_version = "base-head"
-        for head_path in candidates:
-            if os.path.exists(head_path):
-                with open(head_path, "rb") as handle:
-                    head_version = hashlib.sha256(handle.read()).hexdigest()[:16]
-                break
-        self._cached_head_version = head_version
-        return head_version
-
     def record_scan(
         self,
         prediction: PredictionResult,
@@ -48,7 +35,7 @@ class HistoryService:
         head_version: Optional[str] = None,
     ) -> ScanRecord:
         """Upload media to Supabase storage and persist scan record in PostgreSQL."""
-        resolved_head_version = head_version or self._resolve_head_version()
+        model_version, head_version = _active_model_versions()
         record = ScanRecord(
             predicted_class=prediction.top_class,
             raw_confidence=prediction.raw_confidence,
@@ -56,11 +43,10 @@ class HistoryService:
             temperature=prediction.temperature,
             uncertainty_score=prediction.uncertainty_score,
             risk_level=prediction.risk_level.value,
-            clinical_summary=prediction.clinical_summary or prediction.gemini_summary,
-            gemini_summary=prediction.clinical_summary or prediction.gemini_summary,
+            clinical_summary=prediction.clinical_summary,
             image_sha256=hashlib.sha256(image_bytes).hexdigest(),
-            model_version=get_settings().MODEL_VERSION,
-            head_version=resolved_head_version,
+            model_version=model_version,
+            head_version=head_version,
             routing_zone=prediction.routing_zone,
             inference_ms=prediction.inference_ms,
         )
@@ -95,7 +81,8 @@ class HistoryService:
             "temperature": record.temperature,
             "uncertainty_score": record.uncertainty_score,
             "risk_level": record.risk_level,
-            "gemini_summary": record.gemini_summary,
+            # Legacy DB column name; holds the clinical summary text.
+            "gemini_summary": record.clinical_summary,
             "feedback": record.feedback,
             "image_sha256": record.image_sha256,
             "model_version": record.model_version,
@@ -123,7 +110,7 @@ class HistoryService:
                     temperature=float(r.get("temperature", 1.0)),
                     uncertainty_score=float(r.get("uncertainty_score", 0.0)),
                     risk_level=r.get("risk_level", "BENIGN"),
-                    gemini_summary=r.get("gemini_summary"),
+                    clinical_summary=r.get("gemini_summary"),
                     feedback=r.get("feedback"),
                     image_sha256=r.get("image_sha256"),
                     model_version=r.get("model_version", "unknown"),
@@ -157,16 +144,14 @@ class HistoryService:
             "lesion_id": lesion_id,
             "lesion_name": lesion_name,
             "date": datetime.now(timezone.utc).isoformat(),
-            "predicted_class": prediction.get("predicted_class") or prediction.get("top_class", ""),
-            "class_name": prediction.get("class_name") or prediction.get("top_name", ""),
-            "confidence": float(prediction.get("confidence") or prediction.get("calibrated_confidence", 0.0)),
+            "predicted_class": prediction.get("predicted_class", ""),
+            "class_name": prediction.get("class_name", ""),
+            "confidence": float(prediction.get("confidence") or 0.0),
             "risk_level": prediction.get("risk_level", "green"),
             "risk_label": prediction.get("risk_label", "Benign"),
-            "image_thumb": safe_thumb,
-            "llm_explanation": prediction.get("llm_explanation") or prediction.get("clinical_summary"),
-            "notes": notes,
-            "change_detected": False,
-            "change_reasons": [],
+            "image_thumb": image_b64[:120] if image_b64 else None,
+            "llm_explanation": prediction.get("llm_explanation"),
+            "notes": notes
         }
         
         with self._store_lock:

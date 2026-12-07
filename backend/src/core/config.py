@@ -5,21 +5,23 @@ from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+APP_VERSION = "3.0.0"  # v3 ensemble backend
+
+
 class Settings(BaseSettings):
     """Centralized Application Configuration (Single Source of Truth)."""
-    
+
     # Model & Inference
-    MODEL_PATH: str = "checkpoints/efficientnet_b4_ham10000.onnx"
-    # Non-unit safety fallback for the currently deployed legacy head. New
-    # retrained heads persist their validated temperature in head_v2.json and
-    # take precedence in dependency wiring.
-    DEFAULT_TEMPERATURE: float = 1.35
-    INPUT_SIZE: int = 380  # EfficientNet-B4 native resolution
-    MODEL_VERSION: str = "efficientnet-b4-ham10000-v2"
+    # DermAssist v3 ensemble (ConvNeXt-V2-T + EfficientNetV2-S + EVA02-S).
+    # checkpoints/v3/ holds model_v3.json (classes, preprocessing, temperature,
+    # melanoma threshold) and the member .onnx files.
+    MODEL_V3_DIR: Optional[str] = None  # default: backend/checkpoints/v3
+    ONNX_THREADS: int = 2
     
     # Groq LPU Clinical Narrative (Secret masked in __repr__)
     GROQ_API_KEY: Optional[str] = Field(default=None, repr=False)
-    GROQ_MODEL: str = "llama-3.3-70b-versatile"
+    GROQ_MODEL: str = "openai/gpt-oss-120b"
+    GROQ_TIMEOUT_SECONDS: float = 8.0  # per request; on timeout the static summary is used
     
     # Supabase Persistence (Secret masked in __repr__)
     SUPABASE_URL: Optional[str] = None
@@ -37,13 +39,17 @@ class Settings(BaseSettings):
     ENABLE_DOCS: bool = False  # Lock OpenAPI/Swagger docs in production unless explicitly enabled
     ADMIN_API_KEY: Optional[str] = Field(default=None, repr=False)  # Secret key for admin routes
     FORCE_HTTPS: bool = True  # Enforce HTTPS redirection in production behind proxies
-    MAX_UPLOAD_SIZE_MB: int = 15  # Max upload size in megabytes (DoS guard)
-    PREDICT_RATE_LIMIT_PER_MINUTE: int = 10  # Max /predict & /clinical-summary requests per IP/min
-    REPORT_RATE_LIMIT_PER_MINUTE: int = 20  # Max /report requests per IP/min
+    MAX_UPLOAD_SIZE_MB: int = 4  # Vercel request body limit is 4.5 MB
+
+    # Load protection (one 512 MB instance: one prediction at a time)
+    MAX_CONCURRENT_PREDICTIONS: int = 1
+    PREDICTION_QUEUE_TIMEOUT_SECONDS: float = 30.0  # wait for a free slot, then 503
+    RATE_LIMIT_PER_MINUTE: int = 10  # per client IP, for /predict and /clinical-summary
+
+    # Logging
+    LOG_LEVEL: str = "INFO"
 
     # Server / Runtime
-    APP_HOST: str = "0.0.0.0"
-    APP_PORT: int = 8000
     ENVIRONMENT: str = "production"
 
     @field_validator("ALLOWED_ORIGINS", mode="before")

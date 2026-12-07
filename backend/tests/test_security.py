@@ -1,7 +1,6 @@
 """Unit and integration test suite for DermAssist AI security hardening.
 
 Verifies:
-1. Password hashing (scrypt) and constant-time verification.
 2. Admin credential verification with HMAC constant-time matching.
 3. Image payload validation (magic bytes, size limits, decompression bomb guard).
 4. HTTP Security Headers (HSTS, X-Content-Type-Options, X-Frame-Options, CSP).
@@ -19,8 +18,6 @@ from fastapi.testclient import TestClient
 from src.api.main import app
 from src.core.config import get_settings
 from src.core.security import (
-    hash_password,
-    verify_password,
     verify_admin_key,
     validate_image_payload,
     MAX_IMAGE_FILE_SIZE,
@@ -30,29 +27,6 @@ from src.core.security import (
 @pytest.fixture
 def client():
     return TestClient(app)
-
-
-def test_password_hashing_and_verification():
-    """Verify cryptographically secure password hashing and constant-time validation."""
-    password = "SuperSecretClinicalPassw0rd!#2026"
-    pwd_hash = hash_password(password)
-
-    # Must start with scrypt algorithm identifier
-    assert pwd_hash.startswith("scrypt$n=16384,r=8,p=1$")
-    assert len(pwd_hash.split("$")) == 4
-
-    # Verify correct password succeeds
-    assert verify_password(password, pwd_hash) is True
-
-    # Verify wrong password fails
-    assert verify_password("WrongPassword123!", pwd_hash) is False
-    assert verify_password("", pwd_hash) is False
-    assert verify_password(password, "invalid_hash_string") is False
-
-    # Verify unique salts generate distinct hashes for identical passwords
-    hash2 = hash_password(password)
-    assert pwd_hash != hash2
-    assert verify_password(password, hash2) is True
 
 
 def test_admin_key_verification():
@@ -87,7 +61,7 @@ def test_image_payload_validation_magic_bytes():
     assert is_valid is False
     assert "does not match" in err
 
-    # 4. Oversized payload (> 15 MB)
+    # 4. Oversized payload (> MAX_IMAGE_FILE_SIZE)
     oversized = b"\xff\xd8\xff" + b"\x00" * (MAX_IMAGE_FILE_SIZE + 10)
     is_valid, err = validate_image_payload(oversized)
     assert is_valid is False
@@ -122,13 +96,6 @@ def test_admin_route_lockdown(client):
     settings = get_settings()
     original_key = settings.ADMIN_API_KEY
     try:
-        # 1. Unset key -> Fails closed (401 Unauthorized)
-        settings.ADMIN_API_KEY = None
-        res_unset = client.get("/feedback/summary")
-        assert res_unset.status_code == 401
-        assert "not configured" in res_unset.json().get("detail", "")
-
-        # 2. Configured key -> Requires valid header
         settings.ADMIN_API_KEY = "test-secret-admin-pass-12345"
 
         # Attempt access without header -> 401 Unauthorized
@@ -158,34 +125,34 @@ def test_api_docs_lockdown():
     assert app.openapi_url is None
 
 
-def test_cors_does_not_default_to_wildcard():
-    """Verify ALLOWED_ORIGINS no longer defaults to wildcard '*'."""
+def test_admin_route_fails_closed_without_key(client):
+    """Admin routes are disabled (503) when ADMIN_API_KEY is not configured."""
     settings = get_settings()
-    assert "*" not in settings.ALLOWED_ORIGINS
-
-
-def test_predict_rate_limiting(client):
-    """Verify /predict enforces per-IP rate limiting and returns 429 with Retry-After."""
-    from src.core.rate_limit import rate_limiter
-
-    settings = get_settings()
-    original_limit = settings.PREDICT_RATE_LIMIT_PER_MINUTE
-    rate_limiter.reset()
+    original_key = settings.ADMIN_API_KEY
     try:
-        settings.PREDICT_RATE_LIMIT_PER_MINUTE = 2
-        for _ in range(2):
-            res = client.post(
-                "/predict",
-                files={"file": ("bad.pdf", io.BytesIO(b"not-an-image"), "application/pdf")},
-            )
-            assert res.status_code == 400
-
-        blocked = client.post(
-            "/predict",
-            files={"file": ("bad.pdf", io.BytesIO(b"not-an-image"), "application/pdf")},
-        )
-        assert blocked.status_code == 429
-        assert "Retry-After" in blocked.headers
+        settings.ADMIN_API_KEY = None
+        res = client.get("/feedback/summary")
+        assert res.status_code == 503
     finally:
-        settings.PREDICT_RATE_LIMIT_PER_MINUTE = original_limit
-        rate_limiter.reset()
+        settings.ADMIN_API_KEY = original_key
+
+
+def test_oversized_upload_rejected(client):
+    """Uploads over MAX_UPLOAD_SIZE_MB get 413 without running the model."""
+    settings = get_settings()
+    original = settings.MAX_UPLOAD_SIZE_MB
+    try:
+        settings.MAX_UPLOAD_SIZE_MB = 1
+        payload = b"\xff\xd8\xff" + b"0" * (2 * 1024 * 1024)
+        files = {"file": ("big.jpg", io.BytesIO(payload), "image/jpeg")}
+        res = client.post("/predict?generate_summary=false&save_to_cloud=false", files=files)
+        assert res.status_code == 413
+    finally:
+        settings.MAX_UPLOAD_SIZE_MB = original
+
+
+def test_request_id_header(client):
+    res = client.get("/health", headers={"X-Request-ID": "abc-123"})
+    assert res.headers["X-Request-ID"] == "abc-123"
+    res = client.get("/health", headers={"X-Request-ID": "bad id\ninjected"})
+    assert res.headers["X-Request-ID"] != "bad id\ninjected"

@@ -121,11 +121,10 @@ class ReportService:
 
         # 2. Key Findings Summary Table
         is_abstained = prediction.get("is_actionable") is False
-        raw_class_name = prediction.get("class_name") or prediction.get("top_name") or "Skin Lesion"
-        class_name = "Inconclusive — Dermatologist Review Needed" if is_abstained else raw_class_name
-        class_code = (prediction.get("predicted_class") or prediction.get("top_class") or "unk").upper()
-        conf = float(prediction.get("confidence") or prediction.get("calibrated_confidence") or 0.0)
-        risk_level = str(prediction.get("risk_level") or ("yellow" if is_abstained else "green")).lower()
+        class_name = prediction.get("class_name") or "Skin Lesion"
+        class_code = (prediction.get("predicted_class") or "unk").upper()
+        conf = float(prediction.get("confidence") or 0.0)
+        risk_level = str(prediction.get("risk_level") or "green").lower()
         risk_label = prediction.get("risk_label") or ("See doctor urgently" if risk_level == "red" else ("Monitor" if risk_level == "yellow" else "Benign"))
         uncertainty_text = str(prediction.get("uncertainty") or ("High" if is_abstained else "Low")).capitalize()
 
@@ -163,10 +162,10 @@ class ReportService:
 
         # 3. Visual Evidence (Photo + analytical CAM heatmap side-by-side)
         orig_img_flow = self._prepare_image_flowable(original_image_b64 or prediction.get("image_b64"))
-        heat_img_flow = self._prepare_image_flowable(heatmap_b64 or prediction.get("heatmap_b64") or prediction.get("saliency_heatmap_base64"))
+        heat_img_flow = self._prepare_image_flowable(heatmap_b64 or prediction.get("heatmap_b64"))
 
         if orig_img_flow or heat_img_flow:
-            story.append(Paragraph("Visual Evidence & Explainability (Class Activation Mapping)", self.heading_style))
+            story.append(Paragraph("Visual Evidence & Explainability (Occlusion Sensitivity)", self.heading_style))
             img_row = []
             img_labels = []
             if orig_img_flow:
@@ -187,7 +186,7 @@ class ReportService:
                 story.append(Spacer(1, 8))
 
         # 4. Clinical Advisory Narrative (Groq LPU)
-        explanation = prediction.get("llm_explanation") or prediction.get("clinical_summary")
+        explanation = prediction.get("llm_explanation")
         if explanation:
             story.append(Paragraph("Clinical Analysis & Patient Guidance", self.heading_style))
             # Safely format markdown for ReportLab Paragraph XML parser

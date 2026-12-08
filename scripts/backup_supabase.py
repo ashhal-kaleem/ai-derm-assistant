@@ -110,20 +110,27 @@ def run_backup(
 
         scans_data = fetch_table_data(client, "scans")
         visits_data = fetch_table_data(client, "lesion_visits")
+        try:
+            feedback_data = fetch_table_data(client, "feedback")
+        except Exception as exc:
+            logger.warning(f"Skipping optional 'feedback' table backup: {exc}")
+            feedback_data = []
 
         payload = {
             "metadata": {
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "supabase_url": supabase_url,
-                "tables": ["scans", "lesion_visits"],
+                "tables": ["scans", "lesion_visits", "feedback"],
                 "counts": {
                     "scans": len(scans_data),
-                    "lesion_visits": len(visits_data)
+                    "lesion_visits": len(visits_data),
+                    "feedback": len(feedback_data),
                 }
             },
             "tables": {
                 "scans": scans_data,
-                "lesion_visits": visits_data
+                "lesion_visits": visits_data,
+                "feedback": feedback_data,
             }
         }
 

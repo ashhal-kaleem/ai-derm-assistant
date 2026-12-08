@@ -1,4 +1,4 @@
-"""Inference service coordinating ONNX runtime, calibration, and analytical CAM."""
+"""Inference service coordinating ONNX runtime, calibration, and occlusion sensitivity."""
 
 import time
 from typing import Any, Dict, Optional
@@ -25,11 +25,12 @@ class InferenceService:
     def __init__(
         self,
         engine: Optional[Any] = None,
-        temperature: float = 1.0,
+        temperature: Optional[float] = 1.0,
         mel_threshold: Optional[float] = None,
     ):
         self.engine = engine or V3EnsembleEngine()
-        self.temperature = max(0.1, float(temperature))
+        safe_temp = 1.0 if temperature is None else float(temperature)
+        self.temperature = max(0.1, safe_temp)
         # Melanoma operating point chosen on the calibration split (v3: 0.34):
         # if calibrated P(mel) >= threshold, the prediction is melanoma.
         self.mel_threshold = float(mel_threshold) if mel_threshold is not None else None
@@ -49,8 +50,12 @@ class InferenceService:
         """Execute full inference pipeline on a PIL RGB image (+ optional age/sex/anatomical_site)."""
         start_time = time.perf_counter()
 
-        # 1. Forward pass: v3 ensemble log-probabilities (image + patient metadata)
-        raw_logits = self.engine.ensemble_logits(image, metadata)
+        # 1. Forward pass: v3 ensemble / compact INT8 / remote worker
+        precomputed_saliency = None
+        if getattr(self.engine, "worker_url", None):
+            raw_logits, precomputed_saliency = self.engine.run_inference(image, metadata)
+        else:
+            raw_logits = self.engine.ensemble_logits(image, metadata)
         
         # 2. Raw softmax confidence
         raw_exp = np.exp(raw_logits - np.max(raw_logits))
@@ -81,23 +86,23 @@ class InferenceService:
         class_prob_list.sort(key=lambda x: x.probability, reverse=True)
         top_prob = class_prob_list[0]
         mel_idx = CLASS_NAMES.index("mel")
-        if (
-            self.mel_threshold is not None
-            and top_prob.code != "mel"
-            and calibrated_probs[mel_idx] >= self.mel_threshold
-        ):
+        mel_threshold_triggered = (
+            self.mel_threshold is not None and calibrated_probs[mel_idx] >= self.mel_threshold
+        )
+        if mel_threshold_triggered and top_prob.code != "mel":
             top_prob = next(p for p in class_prob_list if p.code == "mel")
         top_idx = CLASS_NAMES.index(top_prob.code)
         runner_up = max(p.probability for p in class_prob_list if p.code != top_prob.code)
         margin = top_prob.probability - runner_up
 
         abstention_reasons = []
-        if top_prob.probability < self.MIN_ACTIONABLE_CONFIDENCE:
-            abstention_reasons.append("calibrated confidence is below the safe threshold")
-        if margin < self.MIN_ACTIONABLE_MARGIN:
-            abstention_reasons.append("the leading lesion classes are too close to separate reliably")
-        if normalized_uncertainty > self.MAX_ACTIONABLE_UNCERTAINTY:
-            abstention_reasons.append("the model output is highly uncertain")
+        if not mel_threshold_triggered:
+            if top_prob.probability < self.MIN_ACTIONABLE_CONFIDENCE:
+                abstention_reasons.append("calibrated confidence is below the safe threshold")
+            if margin < self.MIN_ACTIONABLE_MARGIN:
+                abstention_reasons.append("the leading lesion classes are too close to separate reliably")
+            if normalized_uncertainty > self.MAX_ACTIONABLE_UNCERTAINTY:
+                abstention_reasons.append("the model output is highly uncertain")
 
         # Routing is deliberately stricter than simply displaying the top
         # class: malignant and potentially malignant classes always require
@@ -117,9 +122,13 @@ class InferenceService:
         else:
             routing_zone = "yellow"
         
-        # 6. Generate analytical CAM explainability heatmap overlay
+        # 6. Generate occlusion-sensitivity explainability heatmap overlay
         rgb_array = np.array(image.convert("RGB"), dtype=np.uint8)
-        activation_map = self.engine.occlusion_map(image, metadata, top_idx)
+        activation_map = (
+            precomputed_saliency
+            if precomputed_saliency is not None
+            else self.engine.occlusion_map(image, metadata, top_idx)
+        )
         overlay_rgb = generate_occlusion_overlay(rgb_array, activation_map)
         heatmap_png = image_to_png_bytes(overlay_rgb)
         

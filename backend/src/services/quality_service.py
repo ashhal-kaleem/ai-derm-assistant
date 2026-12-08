@@ -3,7 +3,6 @@
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
-import cv2
 import numpy as np
 from PIL import Image
 
@@ -18,38 +17,58 @@ class ImageQuality:
     skin_fraction: float = 1.0
 
 
+def _rgb_to_ycrcb_cr_cb(rgb: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """Convert uint8 RGB to OpenCV-compatible (Cr, Cb) planes (BT.601)."""
+    f = rgb.astype(np.float32)
+    r, g, b = f[:, :, 0], f[:, :, 1], f[:, :, 2]
+    y = 0.299 * r + 0.587 * g + 0.114 * b
+    cr = np.clip((r - y) * 0.713 + 128.0, 0.0, 255.0)
+    cb = np.clip((b - y) * 0.564 + 128.0, 0.0, 255.0)
+    return cr, cb
+
+
+def _rgb_to_hsv_planes(rgb: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Convert uint8 RGB to OpenCV-scale HSV planes: H in [0, 180), S, V in [0, 255]."""
+    f = rgb.astype(np.float32)
+    r, g, b = f[:, :, 0], f[:, :, 1], f[:, :, 2]
+    cmax = np.maximum(np.maximum(r, g), b)
+    cmin = np.minimum(np.minimum(r, g), b)
+    diff = cmax - cmin
+
+    v = cmax
+    s = np.where(cmax > 0.0, (diff / np.where(cmax > 0.0, cmax, 1.0)) * 255.0, 0.0)
+
+    h = np.zeros_like(cmax)
+    nz = diff > 0.0
+    safe_diff = np.where(nz, diff, 1.0)
+    mask_r = nz & (cmax == r)
+    mask_g = nz & (cmax == g) & ~mask_r
+    mask_b = nz & ~mask_r & ~mask_g
+    h = np.where(mask_r, 30.0 * ((g - b) / safe_diff), h)
+    h = np.where(mask_g, 60.0 + 30.0 * ((b - r) / safe_diff), h)
+    h = np.where(mask_b, 120.0 + 30.0 * ((r - g) / safe_diff), h)
+    h = np.mod(h, 180.0)
+    return h, s, v
+
+
 def compute_skin_presence(rgb: np.ndarray) -> Tuple[bool, float]:
     """Estimate skin/cutaneous chromophore presence across Fitzpatrick phototypes I-VI.
-    
+
     Uses combined YCrCb and HSV color-space representations to decouple luminance
     from chromaticity, allowing robust detection across very fair, olive, and
     deeply pigmented phototypes under varied dermatoscopic lighting.
-    
+
     Returns:
         Tuple of (skin_detected: bool, skin_fraction: float [0.0, 1.0])
     """
-    ycrcb = cv2.cvtColor(rgb, cv2.COLOR_RGB2YCrCb)
-    hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
+    cr, cb = _rgb_to_ycrcb_cr_cb(rgb)
+    h, s, v = _rgb_to_hsv_planes(rgb)
 
-    _, cr, cb = cv2.split(ycrcb)
-    h, s, v = cv2.split(hsv)
-
-    # 1. YCrCb chromaticity envelope:
-    # Melanin and hemoglobin maintain a characteristic Cr > Cb ratio across phototypes I-VI.
     mask_ycrcb = (cr >= 130) & (cr <= 185) & (cb >= 75) & (cb <= 135)
-
-    # 2. HSV chromaticity envelope:
-    # Hue in red-yellow spectrum [0, 28] and red wrap-around [165, 180].
-    # Saturation >= 20 and Value >= 30 ensures inclusion of darker phototypes (V-VI)
-    # and shadowed lesion borders while rejecting achromatic grays and white backgrounds.
     mask_hsv = ((h <= 28) | (h >= 165)) & (s >= 20) & (v >= 30)
 
-    # Combined skin candidate mask
     skin_mask = mask_ycrcb | (mask_hsv & (cr >= 125))
     skin_fraction = float(np.mean(skin_mask))
-
-    # Monitoring indicator: nominal cutaneous presence detected
-    # Note: In monitoring mode, this is purely observational and does not alter rejection.
     skin_detected = skin_fraction > 0.05
 
     return skin_detected, round(skin_fraction, 4)
@@ -59,10 +78,9 @@ def assess_image_quality(image: Image.Image) -> ImageQuality:
     """Assess image quality and compute observational skin presence in monitoring mode."""
     rgb = np.asarray(image.convert("RGB"), dtype=np.uint8)
     height, width = rgb.shape[:2]
-    
-    # Compute supplementary skin presence metrics across phototypes
+
     skin_detected, skin_fraction = compute_skin_presence(rgb)
-    
+
     if min(height, width) < 128:
         return ImageQuality(
             acceptable=False,
@@ -73,13 +91,19 @@ def assess_image_quality(image: Image.Image) -> ImageQuality:
             skin_fraction=skin_fraction,
         )
 
-    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
-    sharpness = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+    f = rgb.astype(np.float64)
+    gray = 0.299 * f[:, :, 0] + 0.587 * f[:, :, 1] + 0.114 * f[:, :, 2]
+    padded = np.pad(gray, 1, mode="reflect")
+    lap = (
+        padded[:-2, 1:-1]
+        + padded[2:, 1:-1]
+        + padded[1:-1, :-2]
+        + padded[1:-1, 2:]
+        - 4.0 * padded[1:-1, 1:-1]
+    )
+    sharpness = float(lap.var())
     contrast = float(gray.std())
 
-    # Uniform synthetic/test images and clean studio backgrounds should not be
-    # rejected solely for low Laplacian variance. Reject blurred images only
-    # when they also contain enough texture/contrast to indicate lost detail.
     if sharpness < 8.0 and contrast > 8.0:
         return ImageQuality(
             acceptable=False,
@@ -89,9 +113,7 @@ def assess_image_quality(image: Image.Image) -> ImageQuality:
             skin_detected=skin_detected,
             skin_fraction=skin_fraction,
         )
-        
-    # A completely uniform fixture is allowed for deterministic API smoke
-    # tests; real low-contrast photos generally still have edge energy.
+
     if contrast < 3.0 and sharpness > 0.5:
         return ImageQuality(
             acceptable=False,
@@ -102,7 +124,6 @@ def assess_image_quality(image: Image.Image) -> ImageQuality:
             skin_fraction=skin_fraction,
         )
 
-    # In monitoring mode, skin detection is recorded but does NOT reject images
     return ImageQuality(
         acceptable=True,
         sharpness=sharpness,

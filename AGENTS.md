@@ -26,11 +26,11 @@
 | Action | Command | Notes |
 |---|---|---|
 | **Install Dependencies** | `cd backend && uv pip install -r pyproject.toml -r requirements-dev.txt` | Locked virtual environment |
-| **Run Frontend (Vercel Dev)** | `npx serve frontend` | Vercel Static Web Client on :3000 |
+| **Run Frontend (Vite Dev)** | `cd frontend && npm run dev` | Vite React Web Client on :5173 |
 | **Run REST API Server** | `cd backend && uvicorn src.api.main:app --port 8000 --reload` | FastAPI REST API on :8000 (/docs) |
 | **Run All Tests** | `pytest backend/tests/ -v` | Full test suite verification |
-| **Run Leakage Test** | `pytest backend/tests/test_dataset_leakage.py -v` | Validates 0 patient overlap |
-| **Run Calibration Test** | `pytest backend/tests/test_calibration.py -v` | Validates ECE optimization |
+| **Run Security Tests** | `pytest backend/tests/test_security.py -v` | Security, auth, & upload validation |
+| **Run Calibration Test** | `pytest backend/tests/test_calibration.py -v` | Validates temperature scaling |
 | **Typecheck** | `mypy src/ --ignore-missing-imports` | 0 errors required |
 | **Lint & Format** | `ruff check backend/src/ backend/tests/` | Enforce code style |
 | **Healthcheck / Smoke** | `curl -sI http://localhost:8000/health` | Live FastAPI backend probe |
@@ -58,8 +58,8 @@ ai-derm-assistant/
 │   ├── checkpoints/           # Trained model weights (ONNX format)
 │   ├── tests/                 # Automated test gates (leakage, calibration, inference)
 │   ├── pyproject.toml         # Backend runtime dependencies (pinned) + Vercel entrypoint
-├── frontend/                  # Vercel Web Presentation Layer (HTML/JS Stitch UI)
-├── notebooks/                 # EDA, training, and ablation analysis
+├── frontend/                  # Vercel Web Presentation Layer (Vite + React UI)
+├── training/v3/               # v3 ensemble training, export, parity, and INT8 quantization scripts
 ├── CONTEXT.md                 # Living workspace memory & active task state
 ├── AGENTS.md                  # Developer guidelines & architectural invariants
 ├── CHANGELOG.md               # Versioning & release history

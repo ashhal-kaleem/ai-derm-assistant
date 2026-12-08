@@ -1,16 +1,19 @@
-"""ONNX Runtime engine for the DermAssist v3 ensemble (ConvNeXt-V2-T, EfficientNetV2-S, EVA02-S).
+"""ONNX Runtime engine for the DermAssist v3 models (full ensemble, compact INT8, or remote worker).
 
-Each member takes an image tensor and a 19-dim metadata vector. Ensemble logits
-are log(mean softmax over members, each averaged over the TTA views), exactly as
-in training. Calibration (temperature) and the melanoma threshold live in
-model_v3.json and are applied by InferenceService.
+Each member takes an image tensor and a 19-dim metadata vector. When all 3
+members exist on disk, ensemble logits are log(mean softmax over members, each
+averaged over the TTA views). On size-constrained serverless hosts (Vercel),
+only the compact INT8 member (eva02_small_int8.onnx, ~30 MB) may be bundled;
+alternatively, INFERENCE_WORKER_URL delegates inference to an external worker.
 """
 
 import hashlib
+import io
 import json
 import os
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
+import httpx
 import numpy as np
 from PIL import Image
 
@@ -32,12 +35,23 @@ def _softmax(z: np.ndarray) -> np.ndarray:
 
 
 class V3EnsembleEngine:
-    """Loads all v3 members and runs calibrated-ready ensemble inference on CPU."""
+    """Loads available v3 ONNX members (or delegates to remote worker) for CPU inference."""
 
-    def __init__(self, model_dir: Optional[str] = None, threads: int = 2):
+    def __init__(
+        self,
+        model_dir: Optional[str] = None,
+        threads: int = 2,
+        worker_url: Optional[str] = None,
+        worker_token: Optional[str] = None,
+        worker_timeout: float = 25.0,
+    ):
         self.model_dir = model_dir or DEFAULT_V3_DIR
+        self.worker_url = worker_url.rstrip("/") if worker_url else None
+        self.worker_token = worker_token
+        self.worker_timeout = worker_timeout
         self.sessions: Dict[str, Any] = {}
-        self.session = None  # health-check compatibility: set when every member loaded
+        self.active_members: List[Dict[str, Any]] = []
+        self.session = None  # health-check compatibility: truthy when inference is ready
         self.config: Dict[str, Any] = {}
         self.calibration_temperature: Optional[float] = None
         self.mel_threshold: Optional[float] = None
@@ -47,36 +61,61 @@ class V3EnsembleEngine:
 
     def _load(self, threads: int) -> None:
         cfg_path = os.path.join(self.model_dir, CONFIG_NAME)
-        if not os.path.exists(cfg_path) or ort is None:
+        if os.path.exists(cfg_path):
+            with open(cfg_path, "rb") as fh:
+                raw = fh.read()
+            self.config = json.loads(raw)
+            self.head_version = hashlib.sha256(raw).hexdigest()[:16]
+            self.calibration_temperature = float(self.config["temperature"])
+            self.mel_threshold = self.config.get("mel_threshold")
+        else:
+            self.calibration_temperature = 1.0
+
+        if self.worker_url:
+            base_ver = self.config.get("model_version", "dermassist-v3-ensemble")
+            self.model_version = f"{base_ver}-worker"
+            self.session = {"worker": self.worker_url}
             return
-        with open(cfg_path, "rb") as fh:
-            raw = fh.read()
-        self.config = json.loads(raw)
-        self.head_version = hashlib.sha256(raw).hexdigest()[:16]
-        self.model_version = self.config.get("model_version", "dermassist-v3-ensemble")
-        self.calibration_temperature = float(self.config["temperature"])
-        self.mel_threshold = self.config.get("mel_threshold")
+
+        if not self.config or ort is None:
+            return
 
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = threads
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         opts.enable_cpu_mem_arena = False
-        opts.enable_mem_pattern = False  # lower peak RAM (Render 512 MB)
+        opts.enable_mem_pattern = False  # lower peak RAM
+
+        loaded_members: List[Dict[str, Any]] = []
         for member in self.config["members"]:
             path = os.path.join(self.model_dir, member["file"])
-            if not os.path.exists(path):
-                self.sessions = {}
-                return
-            self.sessions[member["name"]] = ort.InferenceSession(path, sess_options=opts, providers=["CPUExecutionProvider"])
-        self.session = self.sessions  # truthy only when all members are loaded
+            if not os.path.exists(path) or os.path.getsize(path) < 1_000_000:
+                continue
+            self.sessions[member["name"]] = ort.InferenceSession(
+                path, sess_options=opts, providers=["CPUExecutionProvider"]
+            )
+            loaded_members.append(member)
+
+        if not loaded_members:
+            self.sessions = {}
+            self.active_members = []
+            self.session = None
+            return
+
+        self.active_members = loaded_members
+        base_ver = self.config.get("model_version", "dermassist-v3-ensemble")
+        if len(loaded_members) == len(self.config["members"]):
+            self.model_version = base_ver
+        else:
+            names = "+".join(m["name"] for m in loaded_members)
+            self.model_version = f"{base_ver}-compact-{names}"
+        self.session = self.sessions
 
     @property
     def loaded(self) -> bool:
-        return bool(self.sessions) and len(self.sessions) == len(self.config.get("members", []))
+        return bool(self.worker_url) or bool(self.sessions)
 
     def _member_logits(self, name: str, image_batch: np.ndarray, meta: np.ndarray) -> np.ndarray:
-        # One image per run: same logits as a batched run, but far lower peak RAM
-        # (measured 626 MB -> 399 MB for the 3 members with 4 TTA views).
         session = self.sessions[name]
         out = [
             session.run(None, {"image": np.ascontiguousarray(image_batch[i:i + 1]), "meta": meta})[0]
@@ -84,26 +123,54 @@ class V3EnsembleEngine:
         ]
         return np.concatenate(out, axis=0)
 
+    def _remote_infer(self, image: Image.Image, metadata: Optional[Dict[str, Any]]) -> Tuple[np.ndarray, np.ndarray]:
+        buf = io.BytesIO()
+        image.convert("RGB").save(buf, format="JPEG", quality=92)
+        headers: Dict[str, str] = {}
+        if self.worker_token:
+            headers["Authorization"] = f"Bearer {self.worker_token}"
+        files = {"file": ("lesion.jpg", buf.getvalue(), "image/jpeg")}
+        data = {"metadata_json": json.dumps(metadata or {})}
+        resp = httpx.post(
+            f"{self.worker_url}/infer",
+            files=files,
+            data=data,
+            headers=headers,
+            timeout=self.worker_timeout,
+        )
+        resp.raise_for_status()
+        payload = resp.json()
+        logits = np.asarray(payload["logits"], dtype=np.float32)
+        saliency = np.asarray(payload.get("saliency") or np.zeros((4, 4)), dtype=np.float32)
+        return logits, saliency
+
     def ensemble_logits(self, image: Image.Image, metadata: Optional[Dict[str, Any]] = None) -> np.ndarray:
-        if not self.loaded:
-            raise RuntimeError("v3 ensemble not loaded. Ensure checkpoints/v3/ holds model_v3.json and all member .onnx files.")
+        if self.worker_url:
+            logits, _ = self._remote_infer(image, metadata)
+            return logits
+        if not self.sessions:
+            raise RuntimeError("v3 model(s) not loaded. Ensure checkpoints/v3/ holds model_v3.json and .onnx files.")
         pp = self.config["preprocess"]
         base = base_image(image, pp.get("pre_resize", 448), pp.get("sog_power", 6))
         meta = meta_vector(metadata, self.config["meta_schema"])
         views = self.config.get("tta", ["identity"])
         probs = []
-        for member in self.config["members"]:
+        for member in self.active_members:
             batch = tta_batch(to_tensor(base, member["input_size"]), views)
-            logits = self._member_logits(member["name"], batch, meta).mean(axis=0)  # average logits over views
+            logits = self._member_logits(member["name"], batch, meta).mean(axis=0)
             probs.append(_softmax(logits))
         return np.log(np.clip(np.mean(probs, axis=0), 1e-8, 1.0)).astype(np.float32)
 
     def occlusion_map(self, image: Image.Image, metadata: Optional[Dict[str, Any]], target_idx: int) -> np.ndarray:
-        """Occlusion sensitivity on one member, single view: confidence drop per hidden patch."""
+        """Occlusion sensitivity on one loaded member, single view: confidence drop per hidden patch."""
+        if self.worker_url:
+            _, saliency = self._remote_infer(image, metadata)
+            return saliency
         occ = self.config.get("occlusion", {})
-        name = occ.get("member", self.config["members"][0]["name"])
+        preferred = occ.get("member")
+        name = preferred if preferred in self.sessions else next(iter(self.sessions))
         grid = int(occ.get("grid", 4))
-        member = next(m for m in self.config["members"] if m["name"] == name)
+        member = next(m for m in self.active_members if m["name"] == name)
         pp = self.config["preprocess"]
         tensor = to_tensor(base_image(image, pp.get("pre_resize", 448), pp.get("sog_power", 6)), member["input_size"])
         meta = meta_vector(metadata, self.config["meta_schema"])
@@ -113,14 +180,16 @@ class V3EnsembleEngine:
         for r in range(grid):
             for c in range(grid):
                 t = tensor[0].copy()
-                t[:, r * ph:(r + 1) * ph, c * ph:(c + 1) * ph] = 0.0  # ImageNet mean in normalised space
+                t[:, r * ph:(r + 1) * ph, c * ph:(c + 1) * ph] = 0.0
                 batch.append(t)
         probs = _softmax(self._member_logits(name, np.ascontiguousarray(np.stack(batch)), meta))
         base_p = probs[0, target_idx]
         return (base_p - probs[1:, target_idx]).reshape(grid, grid).astype(np.float32)
 
     def run_inference(self, image: Image.Image, metadata: Optional[Dict[str, Any]] = None) -> Tuple[np.ndarray, np.ndarray]:
-        """Return (ensemble_logits (7,), occlusion map (grid, grid))."""
+        """Return (logits (7,), occlusion map (grid, grid))."""
+        if self.worker_url:
+            return self._remote_infer(image, metadata)
         logits = self.ensemble_logits(image, metadata)
         saliency = self.occlusion_map(image, metadata, int(np.argmax(logits)))
         return logits, saliency

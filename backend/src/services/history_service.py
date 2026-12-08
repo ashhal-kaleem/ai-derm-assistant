@@ -2,7 +2,6 @@
 
 import threading
 import hashlib
-import os
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -33,9 +32,12 @@ class HistoryService:
         image_bytes: bytes,
         heatmap_bytes: Optional[bytes] = None,
         head_version: Optional[str] = None,
+        user_id: Optional[str] = None,
+        user_jwt: Optional[str] = None,
     ) -> ScanRecord:
         """Upload media to Supabase storage and persist scan record in PostgreSQL."""
-        model_version, head_version = _active_model_versions()
+        model_version, resolved_head_version = _active_model_versions()
+        effective_head_version = head_version or resolved_head_version
         record = ScanRecord(
             predicted_class=prediction.top_class,
             raw_confidence=prediction.raw_confidence,
@@ -46,7 +48,7 @@ class HistoryService:
             clinical_summary=prediction.clinical_summary,
             image_sha256=hashlib.sha256(image_bytes).hexdigest(),
             model_version=model_version,
-            head_version=head_version,
+            head_version=effective_head_version,
             routing_zone=prediction.routing_zone,
             inference_ms=prediction.inference_ms,
         )
@@ -56,17 +58,19 @@ class HistoryService:
             file_bytes=image_bytes,
             file_name=f"{record.id}_lesion.jpg",
             bucket="scans",
-            content_type="image/jpeg"
+            content_type="image/jpeg",
+            user_jwt=user_jwt,
         )
         record.image_url = image_url or ""
 
-        # 2. Upload analytical CAM heatmap if present
+        # 2. Upload occlusion-sensitivity heatmap if present
         if heatmap_bytes:
             heatmap_url = self.client.upload_media(
                 file_bytes=heatmap_bytes,
                 file_name=f"{record.id}_heatmap.png",
                 bucket="scans",
-                content_type="image/png"
+                content_type="image/png",
+                user_jwt=user_jwt,
             )
             record.heatmap_url = heatmap_url  # None is fine — nullable column
 
@@ -91,12 +95,19 @@ class HistoryService:
             "inference_ms": record.inference_ms,
             "created_at": record.created_at
         }
-        self.client.insert_scan(payload)
+        if user_id:
+            payload["user_id"] = user_id
+        self.client.insert_scan(payload, user_jwt=user_jwt)
         return record
 
-    def get_recent_scans(self, limit: int = 10) -> List[ScanRecord]:
+    def get_recent_scans(
+        self,
+        limit: int = 10,
+        user_id: Optional[str] = None,
+        user_jwt: Optional[str] = None,
+    ) -> List[ScanRecord]:
         """Fetch latest scan records from Supabase."""
-        rows = self.client.fetch_recent_scans(limit=limit)
+        rows = self.client.fetch_recent_scans(limit=limit, user_id=user_id, user_jwt=user_jwt)
         records: List[ScanRecord] = []
         for r in rows:
             records.append(
@@ -129,17 +140,24 @@ class HistoryService:
         image_b64: Optional[str] = None,
         notes: Optional[str] = None,
         device_id: Optional[str] = None,
+        user_id: Optional[str] = None,
+        user_jwt: Optional[str] = None,
     ) -> Dict[str, str]:
         """Record a new longitudinal visit for a named lesion."""
         visit_id = str(uuid.uuid4())
-        # Deterministic lesion_id: scoped by device_id when supplied to avoid
-        # cross-user collisions on common names while remaining stable per device.
+        # Deterministic lesion_id: scoped by authenticated user_id (or device_id)
+        # to avoid cross-user collisions on common names while remaining stable.
         normalized = lesion_name.lower().strip()
-        scope_key = f"{device_id.strip()}::{normalized}" if (device_id and device_id.strip()) else normalized
+        if user_id and user_id.strip():
+            scope_key = f"uid:{user_id.strip()}::{normalized}"
+        elif device_id and device_id.strip():
+            scope_key = f"{device_id.strip()}::{normalized}"
+        else:
+            scope_key = normalized
         lesion_id = "lesion_" + hashlib.sha256(scope_key.encode()).hexdigest()[:12]
         safe_thumb = image_b64 if (image_b64 and len(image_b64) <= 65536) else None
 
-        visit_row = {
+        visit_row: Dict[str, Any] = {
             "visit_id": visit_id,
             "lesion_id": lesion_id,
             "lesion_name": lesion_name,
@@ -149,17 +167,22 @@ class HistoryService:
             "confidence": float(prediction.get("confidence") or 0.0),
             "risk_level": prediction.get("risk_level", "green"),
             "risk_label": prediction.get("risk_label", "Benign"),
-            "image_thumb": image_b64[:120] if image_b64 else None,
+            "image_thumb": safe_thumb,
             "llm_explanation": prediction.get("llm_explanation"),
-            "notes": notes
+            "notes": notes,
+            "change_detected": False,
+            "change_reasons": [],
         }
-        
+        if user_id:
+            visit_row["user_id"] = user_id
+
+        store_key = f"{user_id}:{lesion_id}" if user_id else lesion_id
         with self._store_lock:
-            previous = self._lesion_store.get(lesion_id, {}).get("visits", [])
+            previous = self._lesion_store.get(store_key, {}).get("visits", [])
             if not previous:
                 # In-memory store is empty (e.g. after a restart). Seed from
                 # Supabase so change detection works on the first post-restart visit.
-                cloud = self.client.fetch_lesion_timeline(lesion_id)
+                cloud = self.client.fetch_lesion_timeline(lesion_id, user_id=user_id, user_jwt=user_jwt)
                 if cloud:
                     previous = cloud
             if previous:
@@ -173,20 +196,26 @@ class HistoryService:
                     reasons.append("confidence changed substantially")
                 visit_row["change_detected"] = bool(reasons)
                 visit_row["change_reasons"] = reasons
-            if lesion_id not in self._lesion_store:
-                self._lesion_store[lesion_id] = {
-                "lesion_id": lesion_id,
-                "lesion_name": lesion_name,
-                "visits": []
+            if store_key not in self._lesion_store:
+                self._lesion_store[store_key] = {
+                    "lesion_id": lesion_id,
+                    "lesion_name": lesion_name,
+                    "visits": []
                 }
-            self._lesion_store[lesion_id]["visits"].insert(0, visit_row)
-        self.client.insert_lesion_visit(visit_row)
+            self._lesion_store[store_key]["visits"].insert(0, visit_row)
+        self.client.insert_lesion_visit(visit_row, user_jwt=user_jwt)
         return {"visit_id": visit_id, "lesion_id": lesion_id}
 
-    def get_lesion_history(self, lesion_id: str) -> Optional[Dict[str, Any]]:
+    def get_lesion_history(
+        self,
+        lesion_id: str,
+        user_id: Optional[str] = None,
+        user_jwt: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
         """Fetch visit timeline for a named lesion."""
-        cloud_visits = self.client.fetch_lesion_timeline(lesion_id)
+        cloud_visits = self.client.fetch_lesion_timeline(lesion_id, user_id=user_id, user_jwt=user_jwt)
         if cloud_visits:
             lesion_name = cloud_visits[0].get("lesion_name", "Monitored Lesion")
             return {"lesion_id": lesion_id, "lesion_name": lesion_name, "visits": cloud_visits}
-        return self._lesion_store.get(lesion_id)
+        store_key = f"{user_id}:{lesion_id}" if user_id else lesion_id
+        return self._lesion_store.get(store_key)

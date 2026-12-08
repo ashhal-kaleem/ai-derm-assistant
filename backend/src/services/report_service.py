@@ -121,7 +121,8 @@ class ReportService:
 
         # 2. Key Findings Summary Table
         is_abstained = prediction.get("is_actionable") is False
-        class_name = prediction.get("class_name") or "Skin Lesion"
+        raw_class_name = prediction.get("class_name") or "Skin Lesion"
+        class_name = "Inconclusive — Dermatologist Review Needed" if is_abstained else raw_class_name
         class_code = (prediction.get("predicted_class") or "unk").upper()
         conf = float(prediction.get("confidence") or 0.0)
         risk_level = str(prediction.get("risk_level") or "green").lower()

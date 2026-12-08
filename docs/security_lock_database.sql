@@ -21,22 +21,34 @@ DROP POLICY IF EXISTS "Allow public delete from lesion_visits" ON public.lesion_
 DROP POLICY IF EXISTS "Allow public update to feedback" ON public.feedback;
 DROP POLICY IF EXISTS "Allow public delete from feedback" ON public.feedback;
 
--- 3. Verify / Recreate explicit immutable append-only policies
+ALTER TABLE IF EXISTS public.scans ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE;
+ALTER TABLE IF EXISTS public.lesion_visits ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE;
+
+-- 3. Verify / Recreate explicit user-scoped append-only policies (auth.uid() = user_id)
 DROP POLICY IF EXISTS "Allow public read access to scans" ON public.scans;
-CREATE POLICY "Allow public read access to scans" ON public.scans
-    FOR SELECT TO anon, authenticated USING (true);
+DROP POLICY IF EXISTS "Allow authenticated users to read own scans" ON public.scans;
+CREATE POLICY "Allow authenticated users to read own scans" ON public.scans
+    FOR SELECT TO authenticated USING (auth.uid() = user_id);
 
 DROP POLICY IF EXISTS "Allow public insert to scans" ON public.scans;
-CREATE POLICY "Allow public insert to scans" ON public.scans
-    FOR INSERT TO anon, authenticated WITH CHECK (true);
+DROP POLICY IF EXISTS "Allow authenticated users to insert own scans" ON public.scans;
+CREATE POLICY "Allow authenticated users to insert own scans" ON public.scans
+    FOR INSERT TO authenticated WITH CHECK (auth.uid() = user_id);
 
 DROP POLICY IF EXISTS "Allow public read access to lesion_visits" ON public.lesion_visits;
-CREATE POLICY "Allow public read access to lesion_visits" ON public.lesion_visits
-    FOR SELECT TO anon, authenticated USING (true);
+DROP POLICY IF EXISTS "Allow authenticated users to read own lesion_visits" ON public.lesion_visits;
+CREATE POLICY "Allow authenticated users to read own lesion_visits" ON public.lesion_visits
+    FOR SELECT TO authenticated USING (auth.uid() = user_id);
 
 DROP POLICY IF EXISTS "Allow public insert to lesion_visits" ON public.lesion_visits;
-CREATE POLICY "Allow public insert to lesion_visits" ON public.lesion_visits
-    FOR INSERT TO anon, authenticated WITH CHECK (true);
+DROP POLICY IF EXISTS "Allow authenticated users to insert own lesion_visits" ON public.lesion_visits;
+CREATE POLICY "Allow authenticated users to insert own lesion_visits" ON public.lesion_visits
+    FOR INSERT TO authenticated WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "Allow public read access to feedback" ON public.feedback;
+DROP POLICY IF EXISTS "Allow service role read access to feedback" ON public.feedback;
+CREATE POLICY "Allow service role read access to feedback" ON public.feedback
+    FOR SELECT TO service_role USING (true);
 
 -- 4. Revoke destructive DDL / DML permissions from anon & authenticated roles
 REVOKE TRUNCATE, DELETE, UPDATE ON public.scans FROM anon;

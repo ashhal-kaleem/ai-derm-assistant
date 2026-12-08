@@ -1,5 +1,5 @@
 from functools import lru_cache
-from typing import Optional
+from typing import Dict, Optional
 from fastapi import Header, HTTPException, status
 from src.core.config import get_settings
 from src.core.security import verify_admin_key
@@ -32,11 +32,62 @@ def verify_admin_access(x_admin_key: Optional[str] = Header(None, alias="X-Admin
     return True
 
 
+def _extract_bearer_token(authorization: Optional[str]) -> Optional[str]:
+    if not authorization:
+        return None
+    parts = authorization.strip().split(" ", 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1].strip():
+        return None
+    return parts[1].strip()
+
+
+def get_current_user(
+    authorization: Optional[str] = Header(None, alias="Authorization"),
+) -> Dict[str, str]:
+    """Require and verify a Supabase Auth Bearer JWT for user-scoped history endpoints."""
+    token = _extract_bearer_token(authorization)
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required. Sign in to access personal history.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    client = get_supabase_client()
+    if not client.is_connected:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication service is not configured on this server.",
+        )
+    user = client.verify_access_token(token)
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired authentication token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return {**user, "access_token": token}
+
+
+def get_optional_current_user(
+    authorization: Optional[str] = Header(None, alias="Authorization"),
+) -> Optional[Dict[str, str]]:
+    """Verify Bearer JWT if supplied; return None for anonymous screening requests."""
+    if not authorization:
+        return None
+    return get_current_user(authorization)
+
+
 @lru_cache()
 def get_onnx_engine():
-    """DermAssist v3 ensemble engine (single production model)."""
+    """DermAssist v3 ensemble engine (full ensemble, compact INT8, or remote worker)."""
     settings = get_settings()
-    return V3EnsembleEngine(model_dir=settings.MODEL_V3_DIR, threads=settings.ONNX_THREADS)
+    return V3EnsembleEngine(
+        model_dir=settings.MODEL_V3_DIR,
+        threads=settings.ONNX_THREADS,
+        worker_url=settings.INFERENCE_WORKER_URL,
+        worker_token=settings.INFERENCE_WORKER_TOKEN,
+        worker_timeout=settings.INFERENCE_WORKER_TIMEOUT_SECONDS,
+    )
 
 
 def get_model_version() -> str:
@@ -45,10 +96,16 @@ def get_model_version() -> str:
 
 @lru_cache()
 def get_inference_service() -> InferenceService:
+    settings = get_settings()
     engine = get_onnx_engine()
+    temp = (
+        engine.calibration_temperature
+        if engine.calibration_temperature is not None
+        else settings.DEFAULT_TEMPERATURE
+    )
     return InferenceService(
         engine=engine,
-        temperature=engine.calibration_temperature,
+        temperature=temp,
         mel_threshold=engine.mel_threshold,
     )
 

@@ -60,6 +60,8 @@ def test_pdf_report_endpoint():
 
 
 def test_longitudinal_lesion_history():
+    from src.api.dependencies import get_current_user
+
     payload = {
         "lesion_name": "Back Shoulder Mole",
         "prediction": {
@@ -71,20 +73,27 @@ def test_longitudinal_lesion_history():
         },
         "notes": "Routine annual checkup"
     }
-    create_res = client.post("/history", json=payload)
-    assert create_res.status_code == 200
-    res_data = create_res.json()
-    assert "visit_id" in res_data
-    assert "lesion_id" in res_data
-    lesion_id = res_data["lesion_id"]
+    assert client.post("/history", json=payload).status_code == 401
 
-    # Retrieve timeline
-    get_res = client.get(f"/history/{lesion_id}")
-    assert get_res.status_code == 200
-    timeline = get_res.json()
-    assert timeline["lesion_name"] == "Back Shoulder Mole"
-    assert len(timeline["visits"]) >= 1
-    assert timeline["visits"][0]["risk_level"] == "green"
+    app.dependency_overrides[get_current_user] = lambda: {"id": "user-1", "email": "u1@example.com", "access_token": "tok"}
+    try:
+        create_res = client.post("/history", json=payload)
+        assert create_res.status_code == 200
+        res_data = create_res.json()
+        assert "visit_id" in res_data
+        assert "lesion_id" in res_data
+        lesion_id = res_data["lesion_id"]
+
+        # Retrieve timeline
+        get_res = client.get(f"/history/{lesion_id}")
+        assert get_res.status_code == 200
+        timeline = get_res.json()
+        assert timeline["lesion_name"] == "Back Shoulder Mole"
+        assert len(timeline["visits"]) >= 1
+        assert timeline["visits"][0]["risk_level"] == "green"
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+    assert client.get(f"/history/{lesion_id}").status_code == 401
 
 
 def test_nearby_clinics_endpoint(monkeypatch):

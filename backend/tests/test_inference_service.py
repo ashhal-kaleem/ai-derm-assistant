@@ -75,3 +75,41 @@ def test_malignant_prediction_always_routes_red_for_review():
 
     assert result.routing_zone == "red"
     assert result.risk_level == RiskLevel.MALIGNANT
+
+
+def test_mel_threshold_promotion_stays_actionable_red():
+    image = Image.fromarray(np.full((128, 128, 3), 180, dtype=np.uint8))
+    # nv=0.60, mel=0.35 -> mel_threshold=0.34 promotes mel to urgent red without generic abstention
+    probs = [0.01, 0.01, 0.01, 0.01, 0.35, 0.60, 0.01]
+    service = InferenceService(engine=_FixedEngine(probs), temperature=1.0, mel_threshold=0.34)
+    result = service.predict(image)
+
+    assert result.top_class == "mel"
+    assert result.routing_zone == "red"
+    assert result.is_actionable is True
+    assert result.abstention_reason is None
+
+
+def test_inference_service_handles_none_temperature():
+    probs = [0.01, 0.01, 0.03, 0.01, 0.01, 0.90, 0.03]
+    service = InferenceService(engine=_FixedEngine(probs), temperature=None)
+    assert service.temperature == 1.0
+
+
+def test_compact_int8_mode_runs_without_full_ensemble(tmp_path):
+    """Verify V3EnsembleEngine works with only eva02_small_int8.onnx bundled (Vercel compact mode)."""
+    import shutil
+    from pathlib import Path
+    from src.infrastructure.ensemble_engine import V3EnsembleEngine
+
+    src_dir = Path(__file__).resolve().parents[1] / "checkpoints" / "v3"
+    shutil.copy2(src_dir / "model_v3.json", tmp_path / "model_v3.json")
+    shutil.copy2(src_dir / "eva02_small_int8.onnx", tmp_path / "eva02_small_int8.onnx")
+
+    engine = V3EnsembleEngine(model_dir=str(tmp_path))
+    assert engine.loaded is True
+    assert "compact" in engine.model_version
+    img = Image.fromarray(np.full((128, 128, 3), 180, dtype=np.uint8))
+    logits, occ = engine.run_inference(img, {"age": 42, "sex": "female", "anatomical_site": "back"})
+    assert logits.shape == (7,)
+    assert occ.shape == (4, 4)

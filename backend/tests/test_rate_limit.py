@@ -44,3 +44,11 @@ def test_prediction_slot_returns_503_when_busy():
         settings.MAX_CONCURRENT_PREDICTIONS, settings.PREDICTION_QUEUE_TIMEOUT_SECONDS = orig
         import src.core.rate_limit as rl
         rl._semaphore = None
+
+
+def test_rate_limiter_prunes_expired_keys():
+    limiter = RateLimiter(window_seconds=0.01)
+    for i in range(10_005):
+        limiter._hits[f"old-{i}"].append(0.0)
+    assert limiter.check("fresh-ip", 5) is None
+    assert len(limiter._hits) < 100

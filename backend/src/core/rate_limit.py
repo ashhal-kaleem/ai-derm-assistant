@@ -45,8 +45,12 @@ class RateLimiter:
             if len(hits) >= limit:
                 return max(1, int(self.window - (now - hits[0])) + 1)
             hits.append(now)
-            if len(self._hits) > 10_000:  # drop idle keys so memory stays bounded
-                for k in [k for k, v in self._hits.items() if not v]:
+            if len(self._hits) > 10_000:  # drop expired/idle keys so memory stays bounded
+                stale = [
+                    k for k, v in self._hits.items()
+                    if not v or (now - v[-1] >= self.window)
+                ]
+                for k in stale:
                     del self._hits[k]
             return None
 
@@ -61,6 +65,19 @@ rate_limiter = RateLimiter()
 def enforce_rate_limit(request: Request) -> None:
     """FastAPI dependency: 429 when the client exceeds RATE_LIMIT_PER_MINUTE."""
     limit = get_settings().RATE_LIMIT_PER_MINUTE
+    retry_after = rate_limiter.check(f"{request.url.path}|{client_ip(request)}", limit)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many requests. Please wait a minute and try again.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
+def enforce_standard_rate_limit(request: Request) -> None:
+    """FastAPI dependency: 429 for report/history endpoints (3x predict limit)."""
+    base = get_settings().RATE_LIMIT_PER_MINUTE
+    limit = base * 3 if base > 0 else 0
     retry_after = rate_limiter.check(f"{request.url.path}|{client_ip(request)}", limit)
     if retry_after is not None:
         raise HTTPException(

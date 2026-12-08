@@ -7,9 +7,10 @@ import uuid
 from typing import Any, Dict, List, Optional
 
 try:
-    from supabase import Client, create_client
+    from supabase import Client, ClientOptions, create_client
 except ImportError:
     Client = None
+    ClientOptions = None
     create_client = None
 
 
@@ -44,33 +45,62 @@ class SupabaseCloudClient:
         """Return True if active cloud connection exists."""
         return self.client is not None
 
+    def _client_for_jwt(self, user_jwt: Optional[str] = None) -> Optional[Any]:
+        """Return a PostgREST-authenticated client scoped to the user's JWT when provided."""
+        if self.client is None:
+            return None
+        if not user_jwt or ClientOptions is None or create_client is None:
+            return self.client
+        return create_client(
+            self.url,
+            self.key,
+            options=ClientOptions(headers={"Authorization": f"Bearer {user_jwt}"}),
+        )
+
+    def verify_access_token(self, token: str) -> Optional[Dict[str, str]]:
+        """Validate a Supabase Auth JWT and return {'id', 'email'} or None."""
+        if self.client is None or not token:
+            return None
+        try:
+            res = self.client.auth.get_user(token)
+            user = getattr(res, "user", None)
+            if user is None or not getattr(user, "id", None):
+                return None
+            return {"id": str(user.id), "email": str(getattr(user, "email", "") or "")}
+        except Exception as exc:
+            logger.warning(f"Supabase token verification failed: {type(exc).__name__}")
+            return None
+
     def upload_media(
         self,
         file_bytes: bytes,
         file_name: str,
         bucket: str = "scans",
-        content_type: str = "image/png"
+        content_type: str = "image/png",
+        user_jwt: Optional[str] = None,
     ) -> Optional[str]:
         """Upload image/heatmap bytes to Supabase Cloud Storage and return public URL.
         Returns None if upload fails or credentials are not configured."""
-        if self.client is not None:
+        db = self._client_for_jwt(user_jwt)
+        if db is not None:
             try:
                 unique_path = f"{uuid.uuid4()}_{file_name}"
-                self.client.storage.from_(bucket).upload(
+                db.storage.from_(bucket).upload(
                     path=unique_path,
                     file=file_bytes,
                     file_options={"content-type": content_type}
                 )
-                return self.client.storage.from_(bucket).get_public_url(unique_path)
+                return db.storage.from_(bucket).get_public_url(unique_path)
             except Exception as e:
                 logger.error(f"Storage upload error: {e}")
         return None
 
-    def insert_scan(self, scan_data: Dict[str, Any]) -> Dict[str, Any]:
+    def insert_scan(self, scan_data: Dict[str, Any], user_jwt: Optional[str] = None) -> Dict[str, Any]:
         """Persist diagnostic scan record to Supabase 'scans' table."""
-        if self.client is not None:
+        db = self._client_for_jwt(user_jwt)
+        if db is not None:
             try:
-                response = self.client.table("scans").insert(scan_data).execute()
+                response = db.table("scans").insert(scan_data).execute()
                 if response.data and len(response.data) > 0:
                     return response.data[0]
             except Exception as e:
@@ -79,20 +109,25 @@ class SupabaseCloudClient:
         self._memory_store.insert(0, scan_data)
         return scan_data
 
-    def fetch_recent_scans(self, limit: int = 15) -> List[Dict[str, Any]]:
-        """Fetch recent scans ordered by timestamp descending."""
-        if self.client is not None:
+    def fetch_recent_scans(
+        self,
+        limit: int = 15,
+        user_id: Optional[str] = None,
+        user_jwt: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Fetch recent scans ordered by timestamp descending, scoped by user_id when set."""
+        db = self._client_for_jwt(user_jwt)
+        if db is not None:
             try:
-                response = (
-                    self.client.table("scans")
-                    .select("*")
-                    .order("created_at", desc=True)
-                    .limit(limit)
-                    .execute()
-                )
+                query = db.table("scans").select("*")
+                if user_id:
+                    query = query.eq("user_id", user_id)
+                response = query.order("created_at", desc=True).limit(limit).execute()
                 return response.data or []
             except Exception as e:
                 logger.error(f"Database fetch error: {e}")
+        if user_id:
+            return [r for r in self._memory_store if r.get("user_id") == user_id][:limit]
         return self._memory_store[:limit]
 
     def check_connection(self) -> bool:
@@ -105,28 +140,32 @@ class SupabaseCloudClient:
                 return False
         return False
 
-    def insert_lesion_visit(self, visit_data: Dict[str, Any]) -> Dict[str, Any]:
+    def insert_lesion_visit(self, visit_data: Dict[str, Any], user_jwt: Optional[str] = None) -> Dict[str, Any]:
         """Persist a longitudinal lesion visit record to Supabase."""
-        if self.client is not None:
+        db = self._client_for_jwt(user_jwt)
+        if db is not None:
             try:
-                response = self.client.table("lesion_visits").insert(visit_data).execute()
+                response = db.table("lesion_visits").insert(visit_data).execute()
                 if response.data and len(response.data) > 0:
                     return response.data[0]
             except Exception as e:
                 logger.error(f"Database insert lesion_visit error: {e}")
         return visit_data
 
-    def fetch_lesion_timeline(self, lesion_id: str) -> List[Dict[str, Any]]:
+    def fetch_lesion_timeline(
+        self,
+        lesion_id: str,
+        user_id: Optional[str] = None,
+        user_jwt: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
         """Fetch all historical visits for a specific lesion ordered by date desc."""
-        if self.client is not None:
+        db = self._client_for_jwt(user_jwt)
+        if db is not None:
             try:
-                response = (
-                    self.client.table("lesion_visits")
-                    .select("*")
-                    .eq("lesion_id", lesion_id)
-                    .order("date", desc=True)
-                    .execute()
-                )
+                query = db.table("lesion_visits").select("*").eq("lesion_id", lesion_id)
+                if user_id:
+                    query = query.eq("user_id", user_id)
+                response = query.order("date", desc=True).execute()
                 return response.data or []
             except Exception as e:
                 logger.error(f"Database fetch lesion_timeline error: {e}")

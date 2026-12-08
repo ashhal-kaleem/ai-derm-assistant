@@ -1,13 +1,14 @@
-import React, { useState, useEffect } from "react";
+import React, { Suspense, lazy, useState, useEffect } from "react";
 import { Scan, MapPin, History } from "lucide-react";
 import { FloatingNav } from "@/components/ui/floating-navbar";
 import { ToastStack } from "@/components/ui/animated-toast-stack";
 import ScanScreen from "@/components/ScanScreen";
-import ResultScreen from "@/components/ResultScreen";
-import ClinicFinderScreen from "@/components/ClinicFinderScreen";
-import HistoryScreen from "@/components/HistoryScreen";
 import Footer from "@/components/Footer";
 import { API_BASE_URL } from "@/config";
+
+const ResultScreen = lazy(() => import("@/components/ResultScreen"));
+const ClinicFinderScreen = lazy(() => import("@/components/ClinicFinderScreen"));
+const HistoryScreen = lazy(() => import("@/components/HistoryScreen"));
 
 export default function App() {
   const [currentScreen, setCurrentScreen] = useState("scan");
@@ -65,30 +66,37 @@ export default function App() {
           />
         )}
 
-        {currentScreen === "result" && (
-          <ResultScreen
-            prediction={prediction}
-            originalImage={originalImage}
-            onReset={() => setCurrentScreen("scan")}
-            onFindDoctors={() => setCurrentScreen("clinics")}
-            onViewHistory={() => setCurrentScreen("history")}
-            addToast={addToast}
-          />
-        )}
+        <Suspense
+          fallback={
+            <div className="pt-32 pb-20 text-center text-xs font-mono text-slate-500">
+              Loading view...
+            </div>
+          }
+        >
+          {currentScreen === "result" && (
+            <ResultScreen
+              prediction={prediction}
+              originalImage={originalImage}
+              onReset={() => setCurrentScreen("scan")}
+              onFindDoctors={() => setCurrentScreen("clinics")}
+              onViewHistory={() => setCurrentScreen("history")}
+              addToast={addToast}
+            />
+          )}
 
-
-        {currentScreen === "clinics" && (
-          <ClinicFinderScreen
-            onStartScan={() => setCurrentScreen("scan")}
-            addToast={addToast}
-          />
-        )}
+          {currentScreen === "clinics" && (
+            <ClinicFinderScreen
+              onStartScan={() => setCurrentScreen("scan")}
+              addToast={addToast}
+            />
+          )}
           {currentScreen === "history" && (
             <HistoryScreen
-               onStartScan={() => setCurrentScreen("scan")}
-               addToast={addToast}
-           />
-        )}
+              onStartScan={() => setCurrentScreen("scan")}
+              addToast={addToast}
+            />
+          )}
+        </Suspense>
       </main>
       <Footer />
 

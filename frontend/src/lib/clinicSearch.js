@@ -1,3 +1,5 @@
+import { API_BASE_URL } from "@/config";
+
 // Clinic search straight from OpenStreetMap Overpass (CORS-enabled), so results
 // don't depend on the backend deploy. Dermatology first, then nearest.
 
@@ -185,8 +187,24 @@ export async function searchClinics(lat, lon, radiusKm = 10) {
   } catch (err) {
     console.warn("Photon search failed, trying Overpass:", err);
   }
-  const data = await queryOverpass(buildQuery(lat, lon, Math.round(radius * 1000)));
-  return rank(toPlaces(data.elements || [], lat, lon), radius);
+  try {
+    const data = await queryOverpass(buildQuery(lat, lon, Math.round(radius * 1000)));
+    return rank(toPlaces(data.elements || [], lat, lon), radius);
+  } catch (err) {
+    console.warn("Overpass search failed, falling back to backend /clinics:", err);
+  }
+  const params = new URLSearchParams({
+    lat: String(lat),
+    lon: String(lon),
+    radius_km: String(radius),
+  });
+  const res = await fetch(`${API_BASE_URL}/clinics?${params}`);
+  if (!res.ok) throw new Error(`Clinics API HTTP ${res.status}`);
+  const payload = await res.json();
+  if (payload.status === "unavailable") {
+    throw new Error(payload.message || "Clinic search unavailable");
+  }
+  return payload.clinics || [];
 }
 
 export function googleMapsDermSearchUrl(lat, lon) {

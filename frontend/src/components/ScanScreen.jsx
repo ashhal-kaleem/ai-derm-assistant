@@ -10,6 +10,7 @@ import { ImageScanLoader } from "@/components/ui/image-scan-loader";
 import { SpotlightCard } from "@/components/ui/spotlight-card";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import { API_BASE_URL } from "@/config";
+import { getAccessToken } from "@/lib/auth";
 
 const WORKFLOW_STEPS = [
   { id: 1, title: "1. Capture" },
@@ -19,9 +20,10 @@ const WORKFLOW_STEPS = [
 ];
 
 const MAX_UPLOAD_SIDE = 1024;
+const MAX_UPLOAD_BYTES = 3.8 * 1024 * 1024;
 
-// Phone photos are 12MP+; the model only needs 380x380. Downscale in the
-// browser so uploads are small and the 512 MB backend never runs out of memory.
+// Phone photos are 12MP+; the model only needs 448x448. Downscale in the
+// browser so uploads stay well below Vercel's 4.5 MB request body limit.
 async function downscaleImage(file, maxSide = MAX_UPLOAD_SIDE) {
   try {
     const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
@@ -35,12 +37,18 @@ async function downscaleImage(file, maxSide = MAX_UPLOAD_SIDE) {
     canvas.height = Math.round(bitmap.height * scale);
     canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     bitmap.close?.();
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
+    let blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
+    if (blob && blob.size > MAX_UPLOAD_BYTES) {
+      blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.78));
+    }
     if (!blob) return file;
     const name = (file.name || "upload").replace(/\.[^.]+$/, "") + ".jpg";
     return new File([blob], name, { type: "image/jpeg" });
   } catch {
-    return file; // fall back to the original if the browser can't decode it
+    if (file.size > 4 * 1024 * 1024) {
+      throw new Error("Image exceeds the 4 MB upload limit and could not be resized in this browser.");
+    }
+    return file; // fall back to the original if small enough
   }
 }
 
@@ -87,7 +95,14 @@ export default function ScanScreen({ onAnalysisComplete, addToast }) {
     }
 
     setIsAnalyzing(true);
-    const uploadFile = await downscaleImage(selectedFiles[0]);
+    let uploadFile;
+    try {
+      uploadFile = await downscaleImage(selectedFiles[0]);
+    } catch (err) {
+      setIsAnalyzing(false);
+      addToast?.({ type: "error", title: "Image Too Large", message: err.message });
+      return;
+    }
     const formData = new FormData();
     formData.append("file", uploadFile);
     formData.append("save_to_cloud", "true");
@@ -117,8 +132,11 @@ export default function ScanScreen({ onAnalysisComplete, addToast }) {
     }
 
     try {
+      const token = await getAccessToken();
+      const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
       const response = await fetch(`${API_BASE_URL}/predict`, {
         method: "POST",
+        headers,
         body: formData,
       });
 

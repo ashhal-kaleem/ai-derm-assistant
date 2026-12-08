@@ -9,16 +9,18 @@ from starlette.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 
 from src.api.dependencies import (
+    get_current_user,
     get_geolocation_service,
     get_groq_service,
     get_history_service,
     get_inference_service,
+    get_optional_current_user,
     get_report_service,
     get_feedback_service,
     verify_admin_access,
 )
 from src.core.config import APP_VERSION, get_settings
-from src.core.rate_limit import enforce_rate_limit, prediction_slot
+from src.core.rate_limit import enforce_rate_limit, enforce_standard_rate_limit, prediction_slot
 from src.core.security import validate_image_payload
 from src.api.schemas import (
     ClassProbabilityResponse,
@@ -142,6 +144,7 @@ async def predict_lesion(
     inference_service: InferenceService = Depends(get_inference_service),
     groq_service: GroqService = Depends(get_groq_service),
     history_service: HistoryService = Depends(get_history_service),
+    current_user: Optional[Dict[str, str]] = Depends(get_optional_current_user),
 ):
     """
         Run DermAssist v3 ensemble ONNX inference (image + age/sex/site), temperature calibration, melanoma threshold, and occlusion-sensitivity visualization.
@@ -212,8 +215,8 @@ async def predict_lesion(
             prediction = await run_in_threadpool(inference_service.predict, image, model_metadata)
     except HTTPException:
         raise
-    except Exception as exc:
-        logger.error(f"Inference failed: {exc}", exc_info=True)
+    except Exception:
+        logger.exception("Inference failed")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Image analysis failed. Please try again later.",
@@ -254,14 +257,14 @@ async def predict_lesion(
                 "by a dermatologist."
             )
 
-    # 3. Base64 encode analytical CAM heatmap
+    # 3. Base64 encode occlusion-sensitivity heatmap
     heatmap_b64 = None
     if prediction.saliency_heatmap_bytes:
         heatmap_b64 = base64.b64encode(prediction.saliency_heatmap_bytes).decode("utf-8")
 
     # 4. Optional cloud persistence (re-encode sanitized RGB image to strip EXIF/GPS metadata)
     saved_record = None
-    if save_to_cloud:
+    if save_to_cloud and (current_user is not None or not history_service.client.is_connected):
         try:
             clean_buf = io.BytesIO()
             image.convert("RGB").save(clean_buf, format="JPEG", quality=90)
@@ -272,6 +275,8 @@ async def predict_lesion(
                 image_bytes=sanitized_bytes,
                 heatmap_bytes=prediction.saliency_heatmap_bytes,
                 head_version=inference_service.engine.head_version,
+                user_id=current_user["id"] if current_user else None,
+                user_jwt=current_user.get("access_token") if current_user else None,
             )
         except Exception as exc:
             logger.warning(f"Cloud persistence failed (non-fatal): {exc}")
@@ -331,7 +336,7 @@ def feedback_summary(
     return feedback_service.summary()
 
 
-@router.post("/report", response_model=PDFReportResponse, tags=["Reports"])
+@router.post("/report", response_model=PDFReportResponse, tags=["Reports"], dependencies=[Depends(enforce_standard_rate_limit)])
 def generate_pdf_report(
     payload: PDFReportRequest,
     report_service: ReportService = Depends(get_report_service),
@@ -353,22 +358,28 @@ def generate_pdf_report(
         )
 
 
-@router.get("/history", tags=["History"])
+@router.get("/history", tags=["History"], dependencies=[Depends(enforce_standard_rate_limit)])
 def get_scan_history(
     limit: int = Query(10, ge=1, le=100),
     history_service: HistoryService = Depends(get_history_service),
+    current_user: Dict[str, str] = Depends(get_current_user),
 ):
-    """Fetch recent skin lesion scans and clinical metadata from Supabase Cloud."""
-    return history_service.get_recent_scans(limit=limit)
+    """Fetch authenticated user's recent skin lesion scans from Supabase Cloud."""
+    return history_service.get_recent_scans(
+        limit=limit,
+        user_id=current_user["id"],
+        user_jwt=current_user.get("access_token"),
+    )
 
 
-@router.post("/history", response_model=CreateHistoryResponse, tags=["History"])
+@router.post("/history", response_model=CreateHistoryResponse, tags=["History"], dependencies=[Depends(enforce_standard_rate_limit)])
 def create_longitudinal_visit(
     payload: CreateHistoryRequest,
     history_service: HistoryService = Depends(get_history_service),
+    current_user: Dict[str, str] = Depends(get_current_user),
 ):
     """
-    Save a diagnostic analysis under a named lesion for longitudinal tracking.
+    Save a diagnostic analysis under a named lesion for authenticated longitudinal tracking.
     """
     res = history_service.create_lesion_visit(
         lesion_name=payload.lesion_name,
@@ -376,19 +387,26 @@ def create_longitudinal_visit(
         image_b64=payload.image_b64,
         notes=payload.notes,
         device_id=payload.device_id,
+        user_id=current_user["id"],
+        user_jwt=current_user.get("access_token"),
     )
     return CreateHistoryResponse(visit_id=res["visit_id"], lesion_id=res["lesion_id"])
 
 
-@router.get("/history/{lesion_id}", response_model=LesionHistoryResponse, tags=["History"])
+@router.get("/history/{lesion_id}", response_model=LesionHistoryResponse, tags=["History"], dependencies=[Depends(enforce_standard_rate_limit)])
 def get_lesion_timeline(
     lesion_id: str,
     history_service: HistoryService = Depends(get_history_service),
+    current_user: Dict[str, str] = Depends(get_current_user),
 ):
     """
-    Retrieve visit timeline, dates, and risk level progression for a tracked lesion.
+    Retrieve visit timeline, dates, and risk level progression for an authenticated user's tracked lesion.
     """
-    data = history_service.get_lesion_history(lesion_id)
+    data = history_service.get_lesion_history(
+        lesion_id,
+        user_id=current_user["id"],
+        user_jwt=current_user.get("access_token"),
+    )
     if not data:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

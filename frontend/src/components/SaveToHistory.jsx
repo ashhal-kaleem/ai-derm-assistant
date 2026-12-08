@@ -1,7 +1,9 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Bookmark, Loader2, CheckCircle2, History } from "lucide-react";
 import { SpotlightCard } from "@/components/ui/spotlight-card";
+import AuthCard from "@/components/AuthCard";
 import { API_BASE_URL } from "@/config";
+import { AUTH_CHANGE_EVENT, getAccessToken, loadSession } from "@/lib/auth";
 import { getDeviceId, makeThumb, trackVisit } from "@/lib/historyStore";
 
 export default function SaveToHistory({ prediction, originalImage, addToast, onViewHistory }) {
@@ -9,8 +11,26 @@ export default function SaveToHistory({ prediction, originalImage, addToast, onV
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [session, setSession] = useState(() => loadSession());
+
+  useEffect(() => {
+    const sync = () => setSession(loadSession());
+    window.addEventListener(AUTH_CHANGE_EVENT, sync);
+    return () => window.removeEventListener(AUTH_CHANGE_EVENT, sync);
+  }, []);
 
   if (!prediction) return null;
+
+  if (!session) {
+    return (
+      <AuthCard
+        title="Sign in to track this spot over time"
+        subtitle="Create a free account or sign in so your saved lesion history stays private to you."
+        onAuthenticated={setSession}
+        addToast={addToast}
+      />
+    );
+  }
 
   const handleSave = async () => {
     const lesionName = name.trim();
@@ -25,9 +45,17 @@ export default function SaveToHistory({ prediction, originalImage, addToast, onV
 
     setSaving(true);
     try {
+      const token = await getAccessToken();
+      if (!token) {
+        setSession(null);
+        throw new Error("Please sign in again to save to history.");
+      }
       const res = await fetch(`${API_BASE_URL}/history`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify({
           lesion_name: lesionName,
           device_id: getDeviceId(),
@@ -42,6 +70,10 @@ export default function SaveToHistory({ prediction, originalImage, addToast, onV
           },
         }),
       });
+      if (res.status === 401) {
+        setSession(null);
+        throw new Error("Session expired. Please sign in again.");
+      }
       if (!res.ok) throw new Error("Save failed");
       const data = await res.json(); // { visit_id, lesion_id }
 

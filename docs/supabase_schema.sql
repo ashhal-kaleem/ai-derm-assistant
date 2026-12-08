@@ -21,15 +21,22 @@ CREATE TABLE IF NOT EXISTS public.scans (
 CREATE INDEX IF NOT EXISTS idx_scans_created_at ON public.scans (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_scans_predicted_class ON public.scans (predicted_class);
 
--- 3. Row Level Security (RLS) - Hardened Append-Only Policy
+-- 3. Row Level Security (RLS) - User-Scoped Append-Only Policy
+ALTER TABLE public.scans ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE;
+CREATE INDEX IF NOT EXISTS idx_scans_user_id ON public.scans (user_id);
+
 ALTER TABLE public.scans ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.scans FORCE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Allow public read access to scans" ON public.scans;
-CREATE POLICY "Allow public read access to scans" ON public.scans FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Allow authenticated users to read own scans" ON public.scans;
+CREATE POLICY "Allow authenticated users to read own scans" ON public.scans
+    FOR SELECT TO authenticated USING (auth.uid() = user_id);
 
 DROP POLICY IF EXISTS "Allow public insert to scans" ON public.scans;
-CREATE POLICY "Allow public insert to scans" ON public.scans FOR INSERT WITH CHECK (true);
+DROP POLICY IF EXISTS "Allow authenticated users to insert own scans" ON public.scans;
+CREATE POLICY "Allow authenticated users to insert own scans" ON public.scans
+    FOR INSERT TO authenticated WITH CHECK (auth.uid() = user_id);
 
 -- Disallow public UPDATE and DELETE on scans (immutable audit trail; only service_role can mutate)
 DROP POLICY IF EXISTS "Allow public update to scans" ON public.scans;
@@ -77,11 +84,19 @@ CREATE TABLE IF NOT EXISTS public.lesion_visits (
 
 CREATE INDEX IF NOT EXISTS idx_lesion_visits_lesion_id ON public.lesion_visits (lesion_id);
 CREATE INDEX IF NOT EXISTS idx_lesion_visits_date ON public.lesion_visits (date DESC);
+ALTER TABLE public.lesion_visits ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE;
+CREATE INDEX IF NOT EXISTS idx_lesion_visits_user_id ON public.lesion_visits (user_id);
+
 ALTER TABLE public.lesion_visits ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.lesion_visits FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Allow public read access to lesion_visits" ON public.lesion_visits;
-CREATE POLICY "Allow public read access to lesion_visits" ON public.lesion_visits FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Allow authenticated users to read own lesion_visits" ON public.lesion_visits;
+CREATE POLICY "Allow authenticated users to read own lesion_visits" ON public.lesion_visits
+    FOR SELECT TO authenticated USING (auth.uid() = user_id);
 DROP POLICY IF EXISTS "Allow public insert to lesion_visits" ON public.lesion_visits;
-CREATE POLICY "Allow public insert to lesion_visits" ON public.lesion_visits FOR INSERT WITH CHECK (true);
+DROP POLICY IF EXISTS "Allow authenticated users to insert own lesion_visits" ON public.lesion_visits;
+CREATE POLICY "Allow authenticated users to insert own lesion_visits" ON public.lesion_visits
+    FOR INSERT TO authenticated WITH CHECK (auth.uid() = user_id);
 
 -- 6. Additive safety/audit migration for existing deployments
 ALTER TABLE public.scans ADD COLUMN IF NOT EXISTS image_sha256 TEXT;
@@ -107,8 +122,9 @@ CREATE INDEX IF NOT EXISTS idx_feedback_created_at ON public.feedback (created_a
 ALTER TABLE public.feedback ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.feedback FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Allow public read access to feedback" ON public.feedback;
-CREATE POLICY "Allow public read access to feedback" ON public.feedback FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Allow service role read access to feedback" ON public.feedback;
+CREATE POLICY "Allow service role read access to feedback" ON public.feedback FOR SELECT TO service_role USING (true);
 DROP POLICY IF EXISTS "Allow public insert to feedback" ON public.feedback;
-CREATE POLICY "Allow public insert to feedback" ON public.feedback FOR INSERT WITH CHECK (true);
+CREATE POLICY "Allow public insert to feedback" ON public.feedback FOR INSERT TO anon, authenticated WITH CHECK (true);
 DROP POLICY IF EXISTS "Allow public update to feedback" ON public.feedback;
 DROP POLICY IF EXISTS "Allow public delete from feedback" ON public.feedback;

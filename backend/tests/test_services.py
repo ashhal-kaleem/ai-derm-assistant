@@ -127,3 +127,18 @@ def test_report_service_abstention_and_xml_escaping():
         "llm_explanation": "Inconclusive scan <recheck & verify>.",
     })
     assert len(pdf_b64) > 1000
+
+
+def test_history_service_preserves_valid_thumb_and_user_isolation():
+    service = HistoryService()
+    pred = {"predicted_class": "nv", "class_name": "Melanocytic Nevi", "confidence": 0.91}
+    thumb = "data:image/jpeg;base64," + ("A" * 200)
+    u1 = service.create_lesion_visit("Mole", pred, image_b64=thumb, user_id="uid-1")
+    u2 = service.create_lesion_visit("Mole", pred, image_b64=thumb, user_id="uid-2")
+    assert u1["lesion_id"] != u2["lesion_id"]
+
+    t1 = service.get_lesion_history(u1["lesion_id"], user_id="uid-1")
+    assert t1 is not None
+    assert t1["visits"][0]["image_thumb"] == thumb
+    assert t1["visits"][0]["change_detected"] is False
+    assert t1["visits"][0]["change_reasons"] == []

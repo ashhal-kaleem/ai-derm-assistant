@@ -61,10 +61,20 @@ def test_clinical_summary_endpoint():
 
 
 def test_history_endpoint():
-    response = client.get("/history?limit=5")
-    assert response.status_code == 200
-    data = response.json()
-    assert isinstance(data, list)
+    from src.api.dependencies import get_current_user
+
+    # Unauthenticated requests must fail closed with 401
+    unauth = client.get("/history?limit=5")
+    assert unauth.status_code == 401
+
+    app.dependency_overrides[get_current_user] = lambda: {"id": "user-1", "email": "u1@example.com", "access_token": "tok"}
+    try:
+        response = client.get("/history?limit=5")
+        assert response.status_code == 200
+        data = response.json()
+        assert isinstance(data, list)
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
 
 
 def test_legacy_api_v1_routes_removed():

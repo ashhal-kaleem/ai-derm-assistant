@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     # melanoma threshold) and the member .onnx files.
     MODEL_V3_DIR: Optional[str] = None  # default: backend/checkpoints/v3
     ONNX_THREADS: int = 2
+    DEFAULT_TEMPERATURE: float = 1.0
+    INFERENCE_WORKER_URL: Optional[str] = None  # optional external ONNX worker base URL
+    INFERENCE_WORKER_TOKEN: Optional[str] = Field(default=None, repr=False)
+    INFERENCE_WORKER_TIMEOUT_SECONDS: float = 25.0
     
     # Groq LPU Clinical Narrative (Secret masked in __repr__)
     GROQ_API_KEY: Optional[str] = Field(default=None, repr=False)
@@ -27,6 +31,7 @@ class Settings(BaseSettings):
     SUPABASE_URL: Optional[str] = None
     SUPABASE_KEY: Optional[str] = Field(default=None, repr=False)
     SUPABASE_BUCKET: str = "scans"
+    SUPABASE_JWT_SECRET: Optional[str] = Field(default=None, repr=False)
     
     # Security, Access Control & Hardening
     ALLOWED_ORIGINS: List[str] = [

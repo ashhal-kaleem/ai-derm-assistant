@@ -14,13 +14,16 @@ import {
   CalendarClock,
   Layers,
   ShieldAlert,
+  LogOut,
 } from "lucide-react";
 import { SpotlightCard } from "@/components/ui/spotlight-card";
 import { AnimatedBadge } from "@/components/ui/animated-badge";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import { Compare } from "@/components/ui/compare";
 import { CountUp } from "@/components/ui/count-up";
+import AuthCard from "@/components/AuthCard";
 import { API_BASE_URL } from "@/config";
+import { AUTH_CHANGE_EVENT, getAccessToken, loadSession, signOut } from "@/lib/auth";
 import { loadTracked, removeTracked } from "@/lib/historyStore";
 
 /* ---------- helpers ---------- */
@@ -66,8 +69,15 @@ function getTrend(visits) {
   return { label: "No change", Icon: Minus, tone: "bg-slate-50 text-slate-600 border-slate-200" };
 }
 
-async function fetchTimeline(lesion) {
-  const res = await fetch(`${API_BASE_URL}/history/${encodeURIComponent(lesion.lesion_id)}`);
+async function fetchTimeline(lesion, token) {
+  const res = await fetch(`${API_BASE_URL}/history/${encodeURIComponent(lesion.lesion_id)}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+  });
+  if (res.status === 401) {
+    const err = new Error("unauthorized");
+    err.status = 401;
+    throw err;
+  }
   if (!res.ok) throw new Error("not ok");
   const data = await res.json();
   const visits = [...(data.visits || [])].sort((a, b) => new Date(b.date) - new Date(a.date));
@@ -151,15 +161,29 @@ function SkeletonCard() {
 /* ---------- screen ---------- */
 
 export default function HistoryScreen({ onStartScan, addToast }) {
+  const [session, setSession] = useState(() => loadSession());
   const [lesions, setLesions] = useState([]);
-  const [loading, setLoading] = useState(() => loadTracked().length > 0);
+  const [loading, setLoading] = useState(() => Boolean(loadSession()) && loadTracked().length > 0);
   const [openId, setOpenId] = useState(null);
   const [confirmId, setConfirmId] = useState(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [sort, setSort] = useState("recent");
 
-  const load = useCallback(() => {
+  useEffect(() => {
+    const sync = () => setSession(loadSession());
+    window.addEventListener(AUTH_CHANGE_EVENT, sync);
+    return () => window.removeEventListener(AUTH_CHANGE_EVENT, sync);
+  }, []);
+
+  const load = useCallback(async () => {
+    const token = await getAccessToken();
+    if (!token) {
+      setSession(null);
+      setLesions([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     const tracked = loadTracked();
     if (tracked.length === 0) {
@@ -167,28 +191,38 @@ export default function HistoryScreen({ onStartScan, addToast }) {
       setLoading(false);
       return;
     }
-    Promise.allSettled(tracked.map(fetchTimeline)).then((results) => {
-      setLesions(mapTimelineResults(results, tracked));
+    const results = await Promise.allSettled(tracked.map((l) => fetchTimeline(l, token)));
+    if (results.some((r) => r.status === "rejected" && r.reason?.status === 401)) {
+      await signOut();
+      setSession(null);
+      setLesions([]);
       setLoading(false);
-    });
+      return;
+    }
+    setLesions(mapTimelineResults(results, tracked));
+    setLoading(false);
   }, []);
 
   useEffect(() => {
+    if (!session) return;
     let ignore = false;
     const tracked = loadTracked();
     if (tracked.length === 0) {
       return;
     }
-    Promise.allSettled(tracked.map(fetchTimeline)).then((results) => {
-      if (!ignore) {
-        setLesions(mapTimelineResults(results, tracked));
-        setLoading(false);
-      }
+    getAccessToken().then((token) => {
+      if (ignore || !token) return;
+      Promise.allSettled(tracked.map((l) => fetchTimeline(l, token))).then((results) => {
+        if (!ignore) {
+          setLesions(mapTimelineResults(results, tracked));
+          setLoading(false);
+        }
+      });
     });
     return () => {
       ignore = true;
     };
-  }, []);
+  }, [session]);
 
   const handleRemove = (lesion) => {
     removeTracked(lesion.lesion_id);
@@ -228,6 +262,22 @@ export default function HistoryScreen({ onStartScan, addToast }) {
     { id: "low", label: "Low risk" },
   ];
 
+  if (!session) {
+    return (
+      <div className="pt-28 pb-16 px-4 max-w-3xl mx-auto space-y-6">
+        <div className="text-center">
+          <h1 className="font-heading font-extrabold text-2xl sm:text-3xl text-slate-900 inline-flex items-center gap-2">
+            <History className="w-6 h-6 text-emerald-600" /> My History
+          </h1>
+          <p className="text-sm text-slate-500 mt-1">
+            Sign in to view and compare your saved lesion timelines.
+          </p>
+        </div>
+        <AuthCard onAuthenticated={setSession} addToast={addToast} />
+      </div>
+    );
+  }
+
   return (
     <div className="pt-28 pb-16 px-4 max-w-3xl mx-auto space-y-5">
       {/* Header */}
@@ -240,13 +290,22 @@ export default function HistoryScreen({ onStartScan, addToast }) {
             Track how each spot changes over time. Scan it again and save it under the same name.
           </p>
         </div>
-        <button
-          onClick={load}
-          disabled={loading}
-          className="flex items-center gap-2 px-4 py-2 rounded-full bg-white border border-emerald-300 text-emerald-900 text-xs font-semibold hover:bg-emerald-50 transition-colors disabled:opacity-50 shrink-0"
-        >
-          <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} /> Refresh
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            onClick={load}
+            disabled={loading}
+            className="flex items-center gap-2 px-4 py-2 rounded-full bg-white border border-emerald-300 text-emerald-900 text-xs font-semibold hover:bg-emerald-50 transition-colors disabled:opacity-50"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} /> Refresh
+          </button>
+          <button
+            onClick={() => signOut()}
+            title={session.user?.email || "Sign out"}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-white border border-slate-200 text-slate-600 text-xs font-semibold hover:bg-slate-50 transition-colors"
+          >
+            <LogOut className="w-3.5 h-3.5" /> Sign out
+          </button>
+        </div>
       </div>
 
       {/* Stats */}

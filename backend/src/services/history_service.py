@@ -219,3 +219,43 @@ class HistoryService:
             return {"lesion_id": lesion_id, "lesion_name": lesion_name, "visits": cloud_visits}
         store_key = f"{user_id}:{lesion_id}" if user_id else lesion_id
         return self._lesion_store.get(store_key)
+
+    def list_user_lesions(
+        self,
+        user_id: str,
+        user_jwt: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """List all tracked lesions and their visits for an authenticated user (cross-device)."""
+        cloud_rows = self.client.fetch_user_lesion_visits(user_id=user_id, user_jwt=user_jwt)
+        if cloud_rows:
+            grouped: Dict[str, Dict[str, Any]] = {}
+            for row in cloud_rows:
+                lid = row.get("lesion_id", "")
+                if not lid:
+                    continue
+                if lid not in grouped:
+                    grouped[lid] = {
+                        "lesion_id": lid,
+                        "lesion_name": row.get("lesion_name", "Monitored Lesion"),
+                        "visits": [],
+                    }
+                grouped[lid]["visits"].append(row)
+            lesions = list(grouped.values())
+            for item in lesions:
+                item["visits"].sort(key=lambda v: v.get("date", ""), reverse=True)
+            lesions.sort(key=lambda item: item["visits"][0].get("date", "") if item["visits"] else "", reverse=True)
+            return lesions
+
+        prefix = f"{user_id}:"
+        with self._store_lock:
+            local = [
+                {
+                    "lesion_id": v["lesion_id"],
+                    "lesion_name": v["lesion_name"],
+                    "visits": list(v["visits"]),
+                }
+                for k, v in self._lesion_store.items()
+                if k.startswith(prefix) and v.get("visits")
+            ]
+        local.sort(key=lambda item: item["visits"][0].get("date", ""), reverse=True)
+        return local

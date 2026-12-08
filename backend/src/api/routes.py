@@ -99,6 +99,7 @@ def api_root():
             "clinical_summary": "POST /clinical-summary",
             "report": "POST /report",
             "history": "POST /history",
+            "lesions": "GET /history/lesions",
             "lesion_timeline": "GET /history/{lesion_id}",
             "clinics": "GET /clinics",
             "health": "GET /health"
@@ -317,7 +318,7 @@ async def predict_lesion(
     )
 
 
-@router.post("/feedback", response_model=FeedbackResponse, tags=["Monitoring"])
+@router.post("/feedback", response_model=FeedbackResponse, tags=["Monitoring"], dependencies=[Depends(enforce_standard_rate_limit)])
 def submit_feedback(
     payload: FeedbackRequest,
     feedback_service: FeedbackService = Depends(get_feedback_service),
@@ -391,6 +392,18 @@ def create_longitudinal_visit(
         user_jwt=current_user.get("access_token"),
     )
     return CreateHistoryResponse(visit_id=res["visit_id"], lesion_id=res["lesion_id"])
+
+
+@router.get("/history/lesions", response_model=list[LesionHistoryResponse], tags=["History"], dependencies=[Depends(enforce_standard_rate_limit)])
+def list_user_lesions(
+    history_service: HistoryService = Depends(get_history_service),
+    current_user: Dict[str, str] = Depends(get_current_user),
+):
+    """List all tracked lesions and visit timelines for the authenticated user across devices."""
+    return history_service.list_user_lesions(
+        user_id=current_user["id"],
+        user_jwt=current_user.get("access_token"),
+    )
 
 
 @router.get("/history/{lesion_id}", response_model=LesionHistoryResponse, tags=["History"], dependencies=[Depends(enforce_standard_rate_limit)])

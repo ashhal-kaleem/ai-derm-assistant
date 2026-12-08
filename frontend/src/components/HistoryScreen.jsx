@@ -69,8 +69,8 @@ function getTrend(visits) {
   return { label: "No change", Icon: Minus, tone: "bg-slate-50 text-slate-600 border-slate-200" };
 }
 
-async function fetchTimeline(lesion, token) {
-  const res = await fetch(`${API_BASE_URL}/history/${encodeURIComponent(lesion.lesion_id)}`, {
+async function fetchUserLesions(token, userId) {
+  const res = await fetch(`${API_BASE_URL}/history/lesions`, {
     headers: token ? { Authorization: `Bearer ${token}` } : undefined,
   });
   if (res.status === 401) {
@@ -78,16 +78,27 @@ async function fetchTimeline(lesion, token) {
     err.status = 401;
     throw err;
   }
-  if (!res.ok) throw new Error("not ok");
-  const data = await res.json();
-  const visits = [...(data.visits || [])].sort((a, b) => new Date(b.date) - new Date(a.date));
-  return { ...lesion, lesion_name: data.lesion_name || lesion.lesion_name, visits, failed: false };
-}
-
-function mapTimelineResults(results, tracked) {
-  return results.map((r, i) =>
-    r.status === "fulfilled" ? r.value : { ...tracked[i], visits: [], failed: true }
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const list = await res.json();
+  const localThumbsByLesion = new Map(
+    loadTracked(userId).map((item) => [item.lesion_id, item.thumbs || {}])
   );
+  return (Array.isArray(list) ? list : []).map((lesion) => {
+    const visits = [...(lesion.visits || [])].sort((a, b) => new Date(b.date) - new Date(a.date));
+    const localThumbs = localThumbsByLesion.get(lesion.lesion_id) || {};
+    const mergedThumbs = { ...localThumbs };
+    for (const v of visits) {
+      if (v.image_thumb && !mergedThumbs[v.visit_id]) {
+        mergedThumbs[v.visit_id] = v.image_thumb;
+      }
+    }
+    return {
+      ...lesion,
+      visits,
+      thumbs: mergedThumbs,
+      failed: false,
+    };
+  });
 }
 
 /* ---------- small pieces ---------- */
@@ -163,7 +174,7 @@ function SkeletonCard() {
 export default function HistoryScreen({ onStartScan, addToast }) {
   const [session, setSession] = useState(() => loadSession());
   const [lesions, setLesions] = useState([]);
-  const [loading, setLoading] = useState(() => Boolean(loadSession()) && loadTracked().length > 0);
+  const [loading, setLoading] = useState(() => Boolean(loadSession()));
   const [openId, setOpenId] = useState(null);
   const [confirmId, setConfirmId] = useState(null);
   const [query, setQuery] = useState("");
@@ -171,61 +182,83 @@ export default function HistoryScreen({ onStartScan, addToast }) {
   const [sort, setSort] = useState("recent");
 
   useEffect(() => {
-    const sync = () => setSession(loadSession());
+    const sync = () => {
+      const next = loadSession();
+      setSession(next);
+      if (!next) {
+        setLesions([]);
+        setLoading(false);
+      } else {
+        setLoading(true);
+      }
+    };
     window.addEventListener(AUTH_CHANGE_EVENT, sync);
     return () => window.removeEventListener(AUTH_CHANGE_EVENT, sync);
   }, []);
 
   const load = useCallback(async () => {
+    const current = loadSession();
     const token = await getAccessToken();
-    if (!token) {
+    if (!token || !current) {
       setSession(null);
       setLesions([]);
       setLoading(false);
       return;
     }
     setLoading(true);
-    const tracked = loadTracked();
-    if (tracked.length === 0) {
-      setLesions([]);
+    try {
+      const list = await fetchUserLesions(token, current.user?.id || null);
+      setLesions(list);
+    } catch (err) {
+      if (err?.status === 401) {
+        await signOut();
+        setSession(null);
+        setLesions([]);
+      } else {
+        addToast?.({ type: "error", title: "History unavailable", message: "Could not load your saved lesions." });
+      }
+    } finally {
       setLoading(false);
-      return;
     }
-    const results = await Promise.allSettled(tracked.map((l) => fetchTimeline(l, token)));
-    if (results.some((r) => r.status === "rejected" && r.reason?.status === 401)) {
-      await signOut();
-      setSession(null);
-      setLesions([]);
-      setLoading(false);
-      return;
-    }
-    setLesions(mapTimelineResults(results, tracked));
-    setLoading(false);
-  }, []);
+  }, [addToast]);
 
   useEffect(() => {
     if (!session) return;
     let ignore = false;
-    const tracked = loadTracked();
-    if (tracked.length === 0) {
-      return;
-    }
     getAccessToken().then((token) => {
-      if (ignore || !token) return;
-      Promise.allSettled(tracked.map((l) => fetchTimeline(l, token))).then((results) => {
-        if (!ignore) {
-          setLesions(mapTimelineResults(results, tracked));
+      if (ignore) return;
+      if (!token) {
+        setSession(null);
+        setLesions([]);
+        setLoading(false);
+        return;
+      }
+      fetchUserLesions(token, session.user?.id || null)
+        .then((list) => {
+          if (!ignore) {
+            setLesions(list);
+            setLoading(false);
+          }
+        })
+        .catch(async (err) => {
+          if (ignore) return;
+          if (err?.status === 401) {
+            await signOut();
+            setSession(null);
+            setLesions([]);
+          } else {
+            addToast?.({ type: "error", title: "History unavailable", message: "Could not load your saved lesions." });
+          }
           setLoading(false);
-        }
-      });
+        });
     });
     return () => {
       ignore = true;
     };
-  }, [session]);
+  }, [session, addToast]);
 
   const handleRemove = (lesion) => {
-    removeTracked(lesion.lesion_id);
+    removeTracked(lesion.lesion_id, session?.user?.id || null);
     setLesions((prev) => prev.filter((l) => l.lesion_id !== lesion.lesion_id));
     setConfirmId(null);
     addToast?.({ type: "success", title: "Removed", message: `“${lesion.lesion_name}” was removed from this device.` });

@@ -74,6 +74,7 @@ def test_longitudinal_lesion_history():
         "notes": "Routine annual checkup"
     }
     assert client.post("/history", json=payload).status_code == 401
+    assert client.get("/history/lesions").status_code == 401
 
     app.dependency_overrides[get_current_user] = lambda: {"id": "user-1", "email": "u1@example.com", "access_token": "tok"}
     try:
@@ -83,6 +84,12 @@ def test_longitudinal_lesion_history():
         assert "visit_id" in res_data
         assert "lesion_id" in res_data
         lesion_id = res_data["lesion_id"]
+
+        # Retrieve cross-device lesion list
+        list_res = client.get("/history/lesions")
+        assert list_res.status_code == 200
+        lesions_list = list_res.json()
+        assert any(item["lesion_id"] == lesion_id for item in lesions_list)
 
         # Retrieve timeline
         get_res = client.get(f"/history/{lesion_id}")

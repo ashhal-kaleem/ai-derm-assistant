@@ -17,10 +17,17 @@ except ImportError:
 class SupabaseCloudClient:
     """Cloud-First Repository Adapter for Supabase PostgreSQL and Storage buckets."""
 
-    def __init__(self, url: Optional[str] = None, key: Optional[str] = None):
+    def __init__(
+        self,
+        url: Optional[str] = None,
+        key: Optional[str] = None,
+        service_role_key: Optional[str] = None,
+    ):
         self.url = url or os.getenv("SUPABASE_URL", "")
         self.key = key or os.getenv("SUPABASE_KEY", "")
+        self.service_role_key = service_role_key or os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
         self.client: Optional[Any] = None
+        self.service_client: Optional[Any] = None
         self._memory_store: List[Dict[str, Any]] = []
         self._feedback_store: List[Dict[str, Any]] = []
         self._init_client()
@@ -39,6 +46,12 @@ class SupabaseCloudClient:
             except Exception as e:
                 logger.error(f"Supabase client init failed: {e}")
                 self.client = None
+        if self.url and self.service_role_key and create_client is not None:
+            try:
+                self.service_client = create_client(self.url, self.service_role_key)
+            except Exception as e:
+                logger.warning(f"Supabase service_role client init failed: {e}")
+                self.service_client = None
 
     @property
     def is_connected(self) -> bool:
@@ -171,11 +184,35 @@ class SupabaseCloudClient:
                 logger.error(f"Database fetch lesion_timeline error: {e}")
         return []
 
+    def fetch_user_lesion_visits(
+        self,
+        user_id: str,
+        limit: int = 250,
+        user_jwt: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Fetch all longitudinal lesion visits owned by user_id, newest first."""
+        db = self._client_for_jwt(user_jwt)
+        if db is not None:
+            try:
+                response = (
+                    db.table("lesion_visits")
+                    .select("*")
+                    .eq("user_id", user_id)
+                    .order("date", desc=True)
+                    .limit(limit)
+                    .execute()
+                )
+                return response.data or []
+            except Exception as e:
+                logger.error(f"Database fetch user lesion visits error: {e}")
+        return []
+
     def insert_feedback(self, feedback_data: Dict[str, Any]) -> Dict[str, Any]:
         """Persist a user screening feedback signal to Supabase 'feedback' table."""
-        if self.client is not None:
+        db = self.service_client or self.client
+        if db is not None:
             try:
-                response = self.client.table("feedback").insert(feedback_data).execute()
+                response = db.table("feedback").insert(feedback_data).execute()
                 if response.data and len(response.data) > 0:
                     return response.data[0]
             except Exception as e:
@@ -185,10 +222,11 @@ class SupabaseCloudClient:
 
     def fetch_feedback(self, limit: int = 5000) -> List[Dict[str, Any]]:
         """Fetch persisted feedback records from Supabase for startup rehydration."""
-        if self.client is not None:
+        db = self.service_client or self.client
+        if db is not None:
             try:
                 response = (
-                    self.client.table("feedback")
+                    db.table("feedback")
                     .select("feedback,predicted_class,corrected_class")
                     .order("created_at", desc=True)
                     .limit(limit)

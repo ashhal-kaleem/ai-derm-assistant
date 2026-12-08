@@ -109,6 +109,10 @@ class V3EnsembleEngine:
         else:
             names = "+".join(m["name"] for m in loaded_members)
             self.model_version = f"{base_ver}-compact-{names}"
+            # Ensemble temperature (T=0.5973 < 1.0) sharpens averaged ensemble logits;
+            # do not sharpen solo compact-mode logits beyond T=1.0 without solo calibration.
+            if self.calibration_temperature is not None:
+                self.calibration_temperature = max(1.0, self.calibration_temperature)
         self.session = self.sessions
 
     @property

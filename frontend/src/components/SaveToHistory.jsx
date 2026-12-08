@@ -83,6 +83,7 @@ export default function SaveToHistory({ prediction, originalImage, addToast, onV
         lesion_name: lesionName,
         visit_id: data.visit_id,
         thumb,
+        userId: session.user?.id || null,
       });
 
       setSaved(true);

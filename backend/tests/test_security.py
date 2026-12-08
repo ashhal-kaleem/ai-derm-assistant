@@ -156,3 +156,27 @@ def test_request_id_header(client):
     assert res.headers["X-Request-ID"] == "abc-123"
     res = client.get("/health", headers={"X-Request-ID": "bad id\ninjected"})
     assert res.headers["X-Request-ID"] != "bad id\ninjected"
+
+
+def test_cors_origin_regex_and_feedback_rate_limit(client):
+    import re
+    from src.core.rate_limit import rate_limiter
+
+    settings = get_settings()
+    assert "*" not in settings.ALLOWED_ORIGINS
+    pattern = re.compile(settings.ALLOWED_ORIGIN_REGEX)
+    assert pattern.match("https://ai-derm-assistant-git-main-ashhal-kaleem1.vercel.app")
+    assert not pattern.match("https://evil-site.vercel.app")
+
+    orig_limit = settings.RATE_LIMIT_PER_MINUTE
+    rate_limiter.reset()
+    try:
+        settings.RATE_LIMIT_PER_MINUTE = 1  # standard limit = 3
+        for _ in range(3):
+            res = client.post("/feedback", json={"feedback": "CORRECT", "predicted_class": "nv"})
+            assert res.status_code == 200
+        blocked = client.post("/feedback", json={"feedback": "CORRECT", "predicted_class": "nv"})
+        assert blocked.status_code == 429
+    finally:
+        settings.RATE_LIMIT_PER_MINUTE = orig_limit
+        rate_limiter.reset()

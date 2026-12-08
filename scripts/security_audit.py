@@ -94,6 +94,7 @@ class SecurityAuditRunner:
         repr_str = repr(settings)
         self.check("GROQ_API_KEY masked in settings repr", "GROQ_API_KEY=" not in repr_str)
         self.check("SUPABASE_KEY masked in settings repr", "SUPABASE_KEY=" not in repr_str)
+        self.check("SUPABASE_SERVICE_ROLE_KEY masked in settings repr", "SUPABASE_SERVICE_ROLE_KEY=" not in repr_str)
         self.check("ADMIN_API_KEY masked in settings repr", "ADMIN_API_KEY=" not in repr_str)
 
         # --- Pillar 3: Admin Surface & Docs Lockdown ---

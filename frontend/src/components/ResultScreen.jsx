@@ -47,11 +47,13 @@ export default function ResultScreen({
 
   const confidencePercent = (prediction.confidence * 100);
   const isAbstained = prediction.is_actionable === false;
+  const primaryCode = prediction.predicted_class || prediction.top_class;
   const rankedAlternatives = Array.isArray(prediction.probabilities)
     ? prediction.probabilities
+        .filter((a) => a.class_code !== primaryCode)
         .slice()
         .sort((a, b) => b.probability - a.probability)
-        .slice(1, 3)
+        .slice(0, 2)
         .filter((a) => a.probability >= 0.1)
         .map((a) => ({ name: a.class_name, p: a.probability }))
     : [];

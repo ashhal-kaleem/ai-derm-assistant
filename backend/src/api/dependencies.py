@@ -123,7 +123,11 @@ def get_groq_service() -> GroqService:
 @lru_cache()
 def get_supabase_client() -> SupabaseCloudClient:
     settings = get_settings()
-    return SupabaseCloudClient(url=settings.SUPABASE_URL, key=settings.SUPABASE_KEY)
+    return SupabaseCloudClient(
+        url=settings.SUPABASE_URL,
+        key=settings.SUPABASE_KEY,
+        service_role_key=settings.SUPABASE_SERVICE_ROLE_KEY,
+    )
 
 
 @lru_cache()

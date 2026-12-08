@@ -109,6 +109,7 @@ def test_compact_int8_mode_runs_without_full_ensemble(tmp_path):
     engine = V3EnsembleEngine(model_dir=str(tmp_path))
     assert engine.loaded is True
     assert "compact" in engine.model_version
+    assert engine.calibration_temperature >= 1.0
     img = Image.fromarray(np.full((128, 128, 3), 180, dtype=np.uint8))
     logits, occ = engine.run_inference(img, {"age": 42, "sex": "female", "anatomical_site": "back"})
     assert logits.shape == (7,)

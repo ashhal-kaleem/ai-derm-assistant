@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     # Supabase Persistence (Secret masked in __repr__)
     SUPABASE_URL: Optional[str] = None
     SUPABASE_KEY: Optional[str] = Field(default=None, repr=False)
+    SUPABASE_SERVICE_ROLE_KEY: Optional[str] = Field(default=None, repr=False)
     SUPABASE_BUCKET: str = "scans"
     SUPABASE_JWT_SECRET: Optional[str] = Field(default=None, repr=False)
     
@@ -41,6 +42,7 @@ class Settings(BaseSettings):
         "http://127.0.0.1:3000",
         "http://127.0.0.1:5173",
     ]
+    ALLOWED_ORIGIN_REGEX: Optional[str] = r"^https://ai-derm-assistant([a-z0-9-]*)\.vercel\.app$"
     ENABLE_DOCS: bool = False  # Lock OpenAPI/Swagger docs in production unless explicitly enabled
     ADMIN_API_KEY: Optional[str] = Field(default=None, repr=False)  # Secret key for admin routes
     FORCE_HTTPS: bool = True  # Enforce HTTPS redirection in production behind proxies

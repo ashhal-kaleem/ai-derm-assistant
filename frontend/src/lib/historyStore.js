@@ -1,10 +1,12 @@
-// Keeps track of WHICH lesions this device has saved.
-// The backend has no "list all lesions" endpoint (only GET /history/{lesion_id}),
-// so we remember the lesion_ids here and fetch each timeline from the server.
-// Thumbnails are kept here too because the backend only stores a truncated image string.
+// Stores per-user local thumbnails in localStorage (the backend is the source
+// of truth for saved lesions across devices via GET /history/lesions).
 
-const KEY = "dermassist.tracked_lesions.v1";
+const KEY_PREFIX = "dermassist.tracked_lesions.v2.";
 const DEVICE_KEY = "dermassist.device_id.v1";
+
+function storageKey(userId) {
+  return `${KEY_PREFIX}${userId || "anon"}`;
+}
 
 export function getDeviceId() {
   try {
@@ -21,9 +23,9 @@ export function getDeviceId() {
   }
 }
 
-export function loadTracked() {
+export function loadTracked(userId = null) {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = localStorage.getItem(storageKey(userId));
     const parsed = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? parsed : [];
   } catch {
@@ -31,16 +33,16 @@ export function loadTracked() {
   }
 }
 
-function persist(list) {
+function persist(list, userId = null) {
   try {
-    localStorage.setItem(KEY, JSON.stringify(list));
+    localStorage.setItem(storageKey(userId), JSON.stringify(list));
   } catch {
     // storage full or blocked: history still works from the server, only thumbnails are lost
   }
 }
 
-export function trackVisit({ lesion_id, lesion_name, visit_id, thumb }) {
-  const list = loadTracked();
+export function trackVisit({ lesion_id, lesion_name, visit_id, thumb, userId = null }) {
+  const list = loadTracked(userId);
   const now = new Date().toISOString();
   const existing = list.find((l) => l.lesion_id === lesion_id);
   if (existing) {
@@ -55,11 +57,11 @@ export function trackVisit({ lesion_id, lesion_name, visit_id, thumb }) {
       updated_at: now,
     });
   }
-  persist(list);
+  persist(list, userId);
 }
 
-export function removeTracked(lesion_id) {
-  persist(loadTracked().filter((l) => l.lesion_id !== lesion_id));
+export function removeTracked(lesion_id, userId = null) {
+  persist(loadTracked(userId).filter((l) => l.lesion_id !== lesion_id), userId);
 }
 
 // Shrinks a data URL to a small square JPEG so it fits comfortably in localStorage.

@@ -3,7 +3,7 @@
 > **Status**: Approved  
 > **System Archetype**: Web / Machine Learning Inference System (Archetypes 5 & 6)  
 > **Functional Requirements**: Defined in [`PRD.md`](./PRD.md) | Repo Rules in [`../AGENTS.md`](../AGENTS.md)  
-> **Last Updated**: 2026-09-27  
+> **Last Updated**: 2026-12-20
 
 ---
 
@@ -14,7 +14,7 @@ DermAssist AI separates training, model serving, database persistence, and prese
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
 │                        USER PRESENTATION LAYER                         │
-│       Streamlit Web Application / Optional REST Client                 │
+│       React + Vite Web Application (Vercel) / REST Client                 │
 │              (Image Upload, Heatmap Render, Report Card)               │
 └───────────────────────────────────┬────────────────────────────────────┘
                                     │ (Typed DTOs / Request)
@@ -40,7 +40,7 @@ DermAssist AI separates training, model serving, database persistence, and prese
 sequenceDiagram
     autonumber
     actor User
-    participant UI as Streamlit Web App
+    participant UI as React Web App
     participant IS as InferenceService
     participant OE as ONNX Inference Engine
     participant GC as Occlusion Map (EffNetV2-S)
@@ -71,10 +71,10 @@ sequenceDiagram
 ## 2. Core Architectural Invariants
 
 1. **Strict One-Way Dependency Flow**:
-   $$\text{Streamlit UI} \longrightarrow \text{Services} \longrightarrow \text{Core Domain / Algorithmic Engine} \longrightarrow \text{Infrastructure / Adapters}$$
+   $$\text{React UI} \longrightarrow \text{Services} \longrightarrow \text{Core Domain / Algorithmic Engine} \longrightarrow \text{Infrastructure / Adapters}$$
    The UI never touches raw tensors, database connections, or HTTP sockets directly.
 2. **Vendor Decoupling Seams**:
-   - Model inference is encapsulated in an `InferenceEngine` interface. Model inference is strictly executed via the lightweight `ONNXInferenceEngine` (< 250ms on CPU).
+   - Model inference is encapsulated in an `InferenceEngine` interface. Model inference is strictly executed via the ONNX ensemble engine (full ensemble measured ~6.4 s/prediction with heatmap on 2 CPU cores; the Vercel deployment runs compact EVA02-INT8-only mode unless a worker URL is set).
    - LLM generation is behind `ClinicalAdvisorAdapter`. If the Groq API fails, it automatically falls back to static verified knowledge cards.
 3. **Zero Patient-Level Data Leakage Invariant**:
    All training and validation pipelines enforce grouping by `lesion_id` using `StratifiedGroupKFold`. An automated test gate blocks any release where $\text{TrainLesions} \cap \text{ValLesions} \neq \emptyset$.
@@ -91,14 +91,14 @@ sequenceDiagram
 
 | Layer | Technology | Version | Rationale |
 |---|---|---|---|
-| **Language Runtime** | Python | `3.10+` | Lightweight runtime for ONNX, OpenCV, and scientific packages |
+| **Language Runtime** | Python | `3.12` | Lightweight runtime for ONNX, OpenCV, and scientific packages |
 | **Inference Engine** | `onnxruntime` | `^1.17.0` | CPU inference; v3 measured ~6.4 s per prediction with heatmap on 2 cores, peak RAM 439 MB |
 | **Model Artifact** | DermAssist v3 ensemble: ConvNeXt-V2-T@384, EfficientNetV2-S@384, EVA02-S@336 (ONNX, Git LFS; EVA02 dynamic INT8, others fp32) | opset 17 | Image + patient metadata; config in `checkpoints/v3/model_v3.json`; training code in `training/v3/` |
 | **Explainability (XAI)** | OpenCV & NumPy (`opencv-python-headless`) | `^4.8.0` | Saliency overlay & heatmap blending |
-| **Clinical Intelligence**| Groq LPU API (`groq`) | `^0.1.1` | Free-tier Groq Llama 3.3 70B for structured patient advice |
+| **Clinical Intelligence**| Groq LPU API (`groq`) | pinned in `backend/pyproject.toml` | `openai/gpt-oss-120b`, fallback `openai/gpt-oss-20b`, then static cards |
 | **Cloud Database** | Supabase (`supabase-py`) | Cloud Serverless | Cloud-hosted PostgreSQL, zero local database storage |
 | **Cloud Media Storage** | Supabase Storage (`scans` bucket) | Cloud Object Store | Remote image & heatmap storage, zero local disk files |
-| **Web Presentation** | Streamlit | `^1.32.0` | Python-native, reactive, interactive medical dashboard |
+| **Web Presentation** | React 19 + Vite | see `frontend/package.json` | Scan, result, history, and clinic-finder screens |
 
 ---
 
@@ -161,13 +161,13 @@ src/
 │   └── security.py              # Admin key + hashing helpers
 ├── services/                    # Application Orchestration
 │   ├── inference_service.py     # Main facade coordinating preprocessing, ONNX, and CAM
-│   ├── groq_service.py        # Groq Llama 3.3 70B client with retry and fallback
+│   ├── groq_service.py        # Groq client (8 s timeout, no retries, static-card fallback)
 │   └── history_service.py       # Scan repository management
 └── infrastructure/              # External Adapters
     ├── ensemble_engine.py       # V3EnsembleEngine: 3 ONNX members, TTA, occlusion map
     ├── v3_preprocess.py         # Shades-of-gray, resize, TTA views, metadata vector
     ├── explainability.py        # Occlusion heatmap overlay
-    └── supabase_repo.py         # Supabase Database & Storage Cloud Repository
+    └── supabase_client.py         # Supabase Database & Storage Cloud Repository
 ```
 
 ---
@@ -183,7 +183,7 @@ src/
 | `MODEL_V3_DIR` | Optional | `backend/checkpoints/v3` | Folder with `model_v3.json` and the 3 member `.onnx` files |
 | `ONNX_THREADS` | Optional | `2` | ONNX Runtime threads per member |
 | `ADMIN_API_KEY` | Optional | `None` | Enables `/feedback/summary`; without it admin routes return 503 |
-| `ALLOWED_ORIGINS` | Recommended | `*` | Comma-separated frontend origins for CORS |
+| `ALLOWED_ORIGINS` | Recommended | Vercel frontend + localhost | Comma-separated frontend origins for CORS |
 | `MAX_UPLOAD_SIZE_MB` | Optional | `4` | Upload cap (413 above it); Vercel rejects bodies over 4.5 MB |
 | `MAX_CONCURRENT_PREDICTIONS` | Optional | `1` | Model runs at once (512 MB instance: keep 1) |
 | `PREDICTION_QUEUE_TIMEOUT_SECONDS` | Optional | `30` | Wait for a free slot, then 503 |
@@ -203,6 +203,6 @@ curl -s http://localhost:8000/health
 
 | Decision ID | Context | Options Considered | Chosen Option & Rationale | Reversal Trigger |
 |---|---|---|---|---|
-| **ADR-01** | Production Model Runtime | A: Heavy DL Framework<br>B: Dedicated ONNX Runtime | **Option B (ONNX Runtime)**: Sub-250ms CPU execution with ultra-small ~15MB install footprint. | If quantization degrades Melanoma Recall by > 1.5%. |
+| **ADR-01** | Production Model Runtime | A: Heavy DL Framework<br>B: Dedicated ONNX Runtime | **Option B (ONNX Runtime)**: CPU execution without a heavy DL framework in the serving bundle; measured full-ensemble latency is ~6.4 s/prediction with heatmap on 2 cores, not sub-250ms. | If quantization degrades Melanoma Recall by > 1.5%. |
 | **ADR-02** | LLM Advisory Engine | A: Local LLM (Ollama)<br>B: Static Cards Only<br>C: Hybrid (Groq gpt-oss-120b, fallback gpt-oss-20b, then static cards) | **Option C (Hybrid)**: Delivers instant doctor-level insights with zero GPU overhead; 100% resilient if offline. | If Groq pricing introduces unexpected costs. |
 | **ADR-03** | Data Persistence Engine | A: Traditional File-based Storage<br>B: Supabase (Cloud PostgreSQL + Storage) | **Option B (Supabase)**: 100% Stateless Cloud-First architecture. All scans, images, and heatmaps stored in Supabase Cloud DB and Storage buckets. | If fully offline air-gapped deployment is required. |

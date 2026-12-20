@@ -5,18 +5,41 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [3.0.0] - Unreleased (branch Dev)
-
-### Changed
-- Backend serves only the v3 ensemble (EVA02 INT8, one view per run); API version 3.0.0.
-- `/clinical-summary` replaces `/api/v1/clinical-summary`; all other `/api/v1/*` aliases removed.
-- Prediction response drops v1 fields (`top_class`, `top_name`, `raw_confidence`, `calibrated_confidence`, `temperature`, `uncertainty_score`, `saliency_heatmap_base64`, `clinical_summary`); `probabilities` kept.
-- Groq calls: 8 s timeout, no retries, safer patient prompt.
-- Dockerfile: `$PORT`, non-root, healthcheck, LFS check. Pinned runtime requirements; dev requirements split out.
+## [Unreleased]
 
 ### Added
-- One-at-a-time prediction slot (503 when busy) and per-IP rate limit (429).
-- Request id header and access log. Clinic search cache. Backend CI workflow.
+- Root `README.md` with measured full-ensemble metrics, the compact
+  single-model production warning, local setup, and deployment status.
+
+### Fixed
+- Stale documentation: `CONTEXT.md` and `docs/architecture.md` now describe
+  the Vercel deployment (not Render/Streamlit); `frontend/.env.example` points
+  at the Vercel API instead of the retired Render URL;
+  `backend/.env.example` documents the worker, JWT, bucket, and admin
+  variables the code actually reads.
+
+## [3.0.0] - 2026-12-08 (main)
+
+### Changed
+- Backend serves only the v3 ensemble (ConvNeXt-V2-T + EfficientNetV2-S fp32,
+  EVA02-S INT8, 4-view TTA, temperature 0.5973, melanoma threshold 0.34);
+  API version 3.0.0. Hosting moved from Render to Vercel serverless; the
+  Vercel bundle excludes the two fp32 members, so that deployment runs the
+  compact EVA02-only mode unless `INFERENCE_WORKER_URL` is set.
+- `/clinical-summary` replaces `/api/v1/clinical-summary`; all other `/api/v1/*` aliases removed.
+- Prediction response drops v1 fields (`top_class`, `top_name`, `raw_confidence`, `calibrated_confidence`, `temperature`, `uncertainty_score`, `saliency_heatmap_base64`, `clinical_summary`); `probabilities` kept.
+- Groq calls: 8 s timeout, no retries, safer patient prompt, model
+  `openai/gpt-oss-120b` with `openai/gpt-oss-20b` fallback.
+- Runtime dependencies pinned in `backend/pyproject.toml` (Vercel installs
+  from it); dev requirements split out. Docker/Render files removed.
+
+### Added
+- Supabase Auth (JWT/RLS) and cross-device lesion history
+  (`GET /history/lesions`).
+- One-at-a-time prediction slot (503 when busy) and per-IP rate limit (429)
+  with rate-limit feedback in the UI.
+- Request id header and access log. Clinic search cache. Backend + frontend
+  CI workflow.
 
 ### Removed
 - Training-only code and deps (dataset split, temperature fitting, ECE, scipy, pandas, huggingface-hub), unused password hashing, `backend/render.yaml`, `load_dotenv(override=True)`.
@@ -45,7 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `dependencies.py`: `get_groq_service()` now injects `GROQ_MODEL` setting into `GroqService`.
 - `routes.py`: `/api/v1/clinical-summary` endpoint converted to use `Depends(get_groq_service)` for consistent dependency injection; removed duplicate inline `get_groq_service()` call.
 
-## [Unreleased]
+## Early development (pre-2.0.1; undated in the original changelog)
 
 ### Added
 - Phase 0: Complete 6-Sphere Research Dossier covering HAM10000 benchmarks, patient-aware splitting, temperature scaling, and ONNX deployment.

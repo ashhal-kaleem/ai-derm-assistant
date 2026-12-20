@@ -9,16 +9,16 @@
 ---
 
 ## 🧭 1. Project Snapshot & Runtime State
-- **Core Purpose:** Calibrated, explainable, ultra-lightweight skin lesion diagnostic assistant with zero patient leakage and sub-250ms ONNX inference.
-- **Current Honest State:** Phase 4 completed (Decoupled Vercel Frontend + Render Backend, 19 tests verified exit code 0).
-- **Active Working Branch:** `Dev` (contributions go via fork + PR to `main`)
+- **Core Purpose:** Calibrated, explainable skin lesion triage assistant (educational, not a medical device) with lesion-disjoint training splits and ONNX inference.
+- **Current Honest State:** v3 ensemble on `main` (9a4611b, 2026-12-08); 53 backend test functions; backend + frontend CI. Full-ensemble test metrics (n=1,975, backend config): accuracy 0.8359, macro F1 0.7624, melanoma recall 0.8534, malignant AUC 0.950. Production Vercel bundle runs compact EVA02-INT8-only mode (fp32 members excluded) unless `INFERENCE_WORKER_URL` is set; compact-only metrics are not yet validated.
+- **Active Working Branch:** `main`
 - **Local Dev Environment:**
   | Service | Host / Port | Status | Verification Command |
   |---|---|---|---|
-  | FastAPI REST API | `localhost:8000` | Ready | `curl -sI http://localhost:8000/health` |
-  | Cloud DB | Supabase (PostgreSQL) | Remote Cloud | `curl -sI $SUPABASE_URL` |
-| Cloud Storage | Supabase (`scans` bucket) | Remote Cloud | Supabase Storage API |
-- **Live Production URL:** Not yet deployed (Target: Render (Backend) & Vercel (Frontend))
+  | FastAPI REST API | `localhost:8000` | Ready | `curl -s http://localhost:8000/health` |
+  | React frontend | `localhost:5173` | Ready | `cd frontend && npm run dev` |
+  | Cloud DB/Auth/Storage | Supabase (PostgreSQL, `scans` bucket) | Remote Cloud | `GET /health` configured flags |
+- **Live Production URL:** Backend https://ai-derm-assistant-api.vercel.app (healthy, ONNX loaded at 2026-12-20 check, but `groq_configured=false`, `supabase_configured=false`); frontend https://ai-derm-assistant.vercel.app is behind Vercel deployment protection (no public demo yet).
 - **Primary Specifications:**
   - Product Specs & PRD: [`docs/PRD.md`](docs/PRD.md)
   - Architecture & Blueprint: [`docs/architecture.md`](docs/architecture.md)
@@ -39,28 +39,14 @@ Canonical project nouns to eliminate semantic drift, schema naming bugs, and LLM
 ---
 
 ## ⚡ 3. Session Handover & State Rehydration (Pick Up Here)
-- **Session Timestamp:** 2026-11-16 15:02
-- **Current Honest State:** Production optimizations and security hardening completed.
+- **Session Timestamp:** 2026-12-20 (README + stale-docs fix; the dated sections below are history, not current state)
+- **Current Honest State:** v3 ensemble merged to `main` 2026-12-07; Supabase Auth/history + compact Vercel mode landed 2026-12-08 (9a4611b). Open items: frontend deployment protection blocks the public demo; live backend lacks Groq/Supabase env config; compact-mode metrics unvalidated; no LICENSE yet; PR #18 is stale (v3 already merged). Next steps in order: (1) docs/README - this change, (2) fix live deployment config, (3) compact-vs-full-ensemble decision + solo metrics, (4) run tests/build and report actual output.
 - **Active Working Branch:** `main`
-- **Verified Accomplishments (What Works):**
-  - **Analytical CAM Integration:** Replaced 51-pass occlusion loop with 0-pass analytical CAM from native convolutional features ($1 \times 1792 \times 12 \times 12$), reducing CPU latency from 18.3s to sub-350ms and eliminating Render HTTP 504 timeout risks.
-  - **Admin Route Security Lockdown:** `verify_admin_access` updated to fail closed when `ADMIN_API_KEY` is empty/unset, returning 401 Unauthorized instead of opening administrative endpoints.
-  - **CI/CD Test Performance:** Mocked third-party OpenStreetMap Overpass calls in `test_v2_features.py`, reducing test suite execution from 185.75s to 16.07s (11.5x speedup; 41/41 passing).
-  - **In-Memory Clinic Cache:** GeolocationService equipped with a thread-safe spatial cache (~1.1km precision, 1-hour TTL) to prevent third-party 429 rate-limiting.
-  - **Frontend Code Quality:** Resolved all 9 oxlint warnings across all 34 frontend components (0 errors, 0 warnings; production build clean).
-  - **Tier 1 Clinical Features:** Non-rejecting skin presence monitoring (Fitzpatrick I-VI) and optional patient metadata pass-through to Groq clinical advisor.
-- **Recently Touched Files (Targeted Re-analysis):**
-  - `docs/PRD.md` — Complete Product Requirements Document
-  - `docs/architecture.md` — Complete System Blueprint & Schemas
-  - `AGENTS.md` — Master Developer Handbook & Invariants
-- **Active Blockers & Pending Decisions (Awaiting Human):**
-  - None. Options 1 (ONNX Runtime) and 3 (Groq LPU (llama-3.3-70b-versatile)) approved by user.
-- **Active Gotchas & Undocumented Quirks:**
-  - Model training conducted offline on Kaggle T4 GPU; local application environment strictly runs `onnxruntime` on CPU.
-- **Immediate Next Step & Scope Bounding:**
-  - **Task:** Finalize Phase 3 initialization (`CHANGELOG.md`, `decisions.log`, `requirements.txt`).
-  - **Target Files (In-Scope):** `CHANGELOG.md`, `decisions.log`, `requirements.txt`
-  - **Prohibited Files (Do Not Touch):** `docs/*`, raw data files.
+- **Verified at 2026-12-20 check:** live backend `/health` healthy with ONNX loaded; `groq_configured=false`, `supabase_configured=false`; frontend deployment protected. Backend tests were not run in that check (deps not installed locally, models are LFS pointers) - do not claim a pass until run.
+- **Recently Touched Files:** `README.md` (new), `CONTEXT.md`, `CHANGELOG.md`, `docs/architecture.md`, `backend/.env.example`, `frontend/.env.example`.
+- **Active Blockers & Pending Decisions (Awaiting Human):** LICENSE choice; Vercel frontend protection + backend Groq/Supabase env (owner account); compact-vs-full-ensemble production decision; closing stale PR #18.
+- **Active Gotchas:** model weights are Git LFS objects (pointer files locally until `git lfs pull`); Vercel bundle excludes the two fp32 members, so production is compact EVA02-only without a worker; ensemble temperature is clamped to >=1.0 in compact mode (no solo calibration yet).
+- **Immediate Next Step:** Step 2 - fix live deployment config, then verify health flags and one real prediction.
 
 ---
 
@@ -100,7 +86,7 @@ Every task follows a strict 4-step atomic verification cycle:
 
 ---
 
-### Phase 4 — Presentation & Web Application (Vercel Frontend + Render Backend)
+### Phase 4 — Presentation & Web Application (Vercel Frontend + Backend; Render retired 2026-11-22)
 - [x] **4.1 Production Multi-Screen Vite React UI** → verified: `cd frontend && npm run build` (Exit Code 0)
 - [x] **4.2 Screen 1: Scan & Upload Engine** → verified: Aceternity FileUpload, ImageScanLoader laser, BlurText, SoftAurora, Stepper
 - [x] **4.3 Screen 2: Diagnosis, Compare & PDF Export** → verified: Aceternity Compare Grad-CAM slider, 3-tier Risk Badge, Probability distribution, PDF generation
@@ -110,12 +96,12 @@ Every task follows a strict 4-step atomic verification cycle:
 ---
 
 ### Phase 5 — Quality Review, Testing & Release
-- [x] **5.5 Cloud Deployment Blueprint (Render Free Tier & Docker)** → verified: `render.yaml` & `Dockerfile` pushed to main (Exit Code 0)
+- [x] **5.5 Cloud Deployment Blueprint** → originally Render/Docker; superseded 2026-11-22 by Vercel serverless (Render/Docker files removed)
 - [x] **5.1 Zero Patient Leakage Verification Gate** → verify: `pytest tests/test_dataset_leakage.py`
 - [x] **5.2 Calibration ECE Target Gate (< 5%)** → verify: `pytest tests/test_calibration.py`
 - [x] **5.3 Real Live Backend Verification Gate** → verified: `scratch/test_live_backend.py` with real lesion image (Exit Code 0)
 - [x] **5.4 Production API Root Manifest Gate** → verified: GET / manifest - [x] **5.4 Production Hardening Gate (SQLite WAL, EXIF, Groq Fallback)** → verified: `data/dermassist.db` - [x] **5.3 Real Live Backend Verification Gate** → verified: `scratch/test_live_backend.py` with real lesion image (Exit Code 0) live Groq LPU (Exit Code 0) 19 passing tests (Exit Code 0)
-- [x] **5.6 Live Production Deployment on Render** → verified: https://ai-derm-assistant-api.onrender.com/health (ONNX, Groq, Supabase operational, Exit Code 0)
+- [x] **5.6 Live Production Deployment** → originally Render; now Vercel backend https://ai-derm-assistant-api.vercel.app/health (see Section 1 for current configured flags)
 
 
 ## 2026-11-14 Safety and Robustness Batch
@@ -182,3 +168,8 @@ Every task follows a strict 4-step atomic verification cycle:
 - Removed Render/Docker files: `render.yaml`, `backend/Dockerfile`, `backend/.dockerignore`, `.github/workflows/keepalive.yml` (pinging a serverless function only burns invocations).
 - Vercel Hobby limits (docs, Nov 2026): 2 GB / 1 vCPU, 300 s max duration, Python bundle 500 MB (large functions beta up to 5 GB). Cold starts reload the ~213 MB of models. Latency on 1 vCPU not measured yet.
 - Dependencies: Vercel installs from `backend/pyproject.toml` when it exists (an empty `[project]` left FastAPI uninstalled), so runtime pins moved there and `backend/requirements.txt` was removed. Tests: `uv pip install -r pyproject.toml -r requirements-dev.txt`.
+
+## 2026-12-20 README and stale-docs fix
+- Added root `README.md`: measured full-ensemble metrics from `model_v3.json`, explicit compact single-model production warning, local setup (Git LFS, backend, frontend), API table, limitations, and dated deployment status. No public demo link is claimed while the frontend deployment is protected.
+- Updated stale notes to current facts instead of deleting them: Section 1/3 snapshot above, Phase 4/5 deployment lines, `CHANGELOG.md` (3.0.0 dated 2026-12-08 on main, Docker/Render claims removed), `frontend/.env.example` (Vercel API URL, was Render), `backend/.env.example` (worker/JWT/bucket/admin variables), and `docs/architecture.md` (React frontend, Vercel, current Groq model, no sub-250ms claim).
+- Not done in this change: LICENSE choice (owner decision), closing stale PR #18, live deployment config, compact-mode metrics, test/build run.

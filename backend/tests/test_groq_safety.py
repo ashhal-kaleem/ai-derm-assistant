@@ -167,3 +167,20 @@ def test_benign_class_derives_green_without_a_zone():
 
     summary = service.generate_clinical_summary(_Pred())
     assert "green" in summary.lower()
+
+
+def test_typographic_dashes_do_not_break_the_follow_up_cue():
+    """The model writes "follow‑up" with U+2011; that must still count as a cue."""
+    text = (
+        "The AI suggests a common mole. The monitor tier means you should follow‑up "
+        "with a dermatologist and check the spot each month for any change."
+    )
+    assert validate_summary(text, "yellow") is True
+
+
+def test_typographic_dashes_do_not_smuggle_a_banned_phrase_past_the_check():
+    text = (
+        "The AI suggests a common mole. There is no‑danger here at all. "
+        "A dermatologist should confirm this result soon."
+    )
+    assert validate_summary(text, "yellow") is False

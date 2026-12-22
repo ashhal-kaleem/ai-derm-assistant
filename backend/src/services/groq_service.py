@@ -68,6 +68,26 @@ URGENCY_CUES = (
 )
 
 MARKDOWN_MARKERS = ("*", "#", "|", "```")
+
+# Models emit typographic dashes and quotes. "follow‑up" with U+2011 would not
+# match the ASCII cue below and a safe yellow note would be thrown away for a
+# formatting quirk, so the text is folded to ASCII before it is checked.
+_UNICODE_FOLD = str.maketrans(
+    {
+        "\u2010": "-",
+        "\u2011": "-",
+        "\u2012": "-",
+        "\u2013": "-",
+        "\u2014": "-",
+        "\u2015": "-",
+        "\u2212": "-",
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+        "\u00a0": " ",
+    }
+)
 MAX_CHARS = 600
 MAX_WORDS = 90
 MIN_CHARS = 40
@@ -123,17 +143,22 @@ def validate_summary(text: str, triage_zone: Optional[str] = None) -> bool:
         if stripped[:3].rstrip(".").isdigit() and stripped[1:3] in (". ", ") "):
             return False
 
-    lowered = body.lower()
-    if any(phrase in lowered for phrase in BANNED_ABSOLUTES):
+    lowered = body.translate(_UNICODE_FOLD).lower()
+    # Models hyphenate freely: "no-danger" and "follow-up" have to match the
+    # spaced phrases in the lists above.
+    loose = lowered.replace("-", " ")
+
+    def has(phrases) -> bool:
+        return any(p in lowered or p in loose for p in phrases)
+
+    if has(BANNED_ABSOLUTES):
         return False
 
     zone = (triage_zone or "").lower()
-    if zone in ("yellow", "red"):
-        if not any(cue in lowered for cue in FOLLOW_UP_CUES):
-            return False
-    if zone == "red":
-        if not any(cue in lowered for cue in URGENCY_CUES):
-            return False
+    if zone in ("yellow", "red") and not has(FOLLOW_UP_CUES):
+        return False
+    if zone == "red" and not has(URGENCY_CUES):
+        return False
     return True
 
 

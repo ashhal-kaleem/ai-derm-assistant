@@ -1,0 +1,178 @@
+"""Build the bundled India skin-clinic dataset from the HOT OSM export.
+
+Source:   https://data.humdata.org/dataset/hotosm_ind_health_facilities
+Licence:  Open Database License (ODbL-1.0), (c) OpenStreetMap contributors
+Snapshot: 2026-10-09 (export generated 2026-10-11 by oex 0.4.16)
+
+Usage:
+    python3 scripts/build_clinic_dataset.py /path/to/health_facilities.geojson \
+        [geoBoundaries-IND-ADM0_simplified.geojson]
+
+The second file is the country outline from geoBoundaries (gbOpen IND ADM0,
+the same boundary the HOT export was clipped to). It is simplified and stored in
+the output so a point can be tested against the real border instead of a
+rectangle that would also claim Lahore, Kathmandu and Dhaka.
+
+Writes data/india_health_facilities.json.gz. Re-run it when the export is
+refreshed, then update SNAPSHOT below and the attribution in the README.
+"""
+import gzip
+import json
+import math
+import re
+import sys
+from pathlib import Path
+
+SNAPSHOT = "2026-10-09"
+ATTRIBUTION = "© OpenStreetMap contributors, ODbL 1.0"
+OUT = Path(__file__).resolve().parent.parent / "data" / "india_health_facilities.json.gz"
+
+# Name words that mark a skin practice when the OSM tags say nothing. The eye
+# and laser-surgery false positives this lets in are a known cost of having no
+# better tag; the tag matches are listed first in the output.
+NAME_RE = re.compile(r"derma|skin|lazer|laser|cosmet|aesthet|esthe|tricolog", re.I)
+# A name that only says "laser" is often an eye or LASIK centre, so those rows
+# are kept but ranked behind the ones whose tags or names really say skin.
+STRONG_NAME_RE = re.compile(r"derma|skin|cosmet|aesthet|esthe|tricolog", re.I)
+CLINIC_KINDS = {"clinic", "doctor", "doctors", "hospital", "centre", "health_post", "dentist"}
+
+
+def centroid(geom):
+    """Representative point for a point, polygon, multipolygon or line."""
+    kind = geom.get("type")
+    coords = geom.get("coordinates")
+    if kind == "Point":
+        return coords[1], coords[0]
+
+    def ring_avg(ring):
+        pts = ring[:-1] if len(ring) > 1 and ring[0] == ring[-1] else ring
+        return (sum(p[1] for p in pts) / len(pts), sum(p[0] for p in pts) / len(pts))
+
+    if kind == "Polygon":
+        return ring_avg(coords[0])
+    if kind == "MultiPolygon":
+        return ring_avg(max(coords, key=lambda poly: len(poly[0]))[0])
+    if kind == "LineString":
+        return ring_avg(coords)
+    return None
+
+
+def address(props):
+    if props.get("addr_full"):
+        return props["addr_full"].strip()
+    bits = []
+    for key in ("addr_city", "adm3_name", "adm2_name", "adm1_name"):
+        value = (props.get(key) or "").strip()
+        if value and value.lower() not in [b.lower() for b in bits]:
+            bits.append(value)
+    return ", ".join(bits)
+
+
+def simplify(ring, tolerance=0.02):
+    """Douglas-Peucker, enough to keep the coastline and the border shape."""
+    if len(ring) < 4:
+        return ring
+
+    def distance_to_line(pt, start, end):
+        (x, y), (x1, y1), (x2, y2) = pt, start, end
+        if (x1, y1) == (x2, y2):
+            return math.hypot(x - x1, y - y1)
+        num = abs((y2 - y1) * x - (x2 - x1) * y + x2 * y1 - y2 * x1)
+        return num / math.hypot(y2 - y1, x2 - x1)
+
+    stack = [(0, len(ring) - 1)]
+    keep = {0, len(ring) - 1}
+    while stack:
+        first, last = stack.pop()
+        best, index = 0.0, None
+        for i in range(first + 1, last):
+            d = distance_to_line(ring[i], ring[first], ring[last])
+            if d > best:
+                best, index = d, i
+        if index is not None and best > tolerance:
+            keep.add(index)
+            stack.append((first, index))
+            stack.append((index, last))
+    return [ring[i] for i in sorted(keep)]
+
+
+def coverage_rings(path, min_area=0.02):
+    """Country outline as a short list of rings, small islands dropped."""
+    data = json.loads(Path(path).read_text())
+    geometry = data["features"][0]["geometry"]
+    polygons = geometry["coordinates"] if geometry["type"] == "MultiPolygon" else [geometry["coordinates"]]
+    rings = []
+    for polygon in polygons:
+        exterior = polygon[0]
+        area = 0.0
+        for i in range(len(exterior) - 1):
+            x1, y1 = exterior[i]
+            x2, y2 = exterior[i + 1]
+            area += x1 * y2 - x2 * y1
+        if abs(area) / 2.0 < min_area:
+            continue
+        simplified = simplify(exterior)
+        rings.append([[round(x, 4), round(y, 4)] for x, y in simplified])
+    return rings
+
+
+def main(path, boundary_path=None):
+    data = json.loads(Path(path).read_text())
+    derm, general = [], []
+    for feature in data["features"]:
+        props = feature.get("properties") or {}
+        point = centroid(feature["geometry"])
+        if not point:
+            continue
+        lat, lon = point
+        name = (props.get("name") or props.get("name_en") or props.get("name_latin")
+                or props.get("name_hi") or "").strip()
+        if not name:
+            continue  # a clinic with no name cannot be shown or called
+        healthcare = (props.get("healthcare") or "").strip().lower()
+        amenity = (props.get("amenity") or "").strip().lower()
+        speciality = (props.get("healthcare_speciality") or "").strip().lower()
+        kind = healthcare if healthcare in CLINIC_KINDS else amenity
+        if kind not in CLINIC_KINDS:
+            kind = amenity or healthcare or "health facility"
+        tagged = healthcare == "dermatology" or "dermatolog" in speciality
+        named = bool(NAME_RE.search(name)) and kind in {"clinic", "doctor", "doctors", "hospital"}
+        if tagged or named:
+            strong = tagged or bool(STRONG_NAME_RE.search(name))
+            derm.append([name, round(lat, 5), round(lon, 5), address(props) or None, kind, 0 if strong else 1])
+        elif kind in {"clinic", "doctor", "doctors", "hospital"}:
+            general.append([name, round(lat, 5), round(lon, 5), kind])
+
+    derm.sort(key=lambda row: (row[5], row[1], row[2]))
+    general.sort(key=lambda row: (row[1], row[2]))
+    payload = {
+        "snapshot": SNAPSHOT,
+        "coverage": coverage_rings(boundary_path) if boundary_path else None,
+        "attribution": ATTRIBUTION,
+        "license": "ODbL-1.0",
+        "source": "https://data.humdata.org/dataset/hotosm_ind_health_facilities",
+        # [name, lat, lon, address, category, match_rank] where rank 0 is tagged
+        # or named for skin, and 1 is a "laser" name that may be an eye centre.
+        "dermatology": derm,
+        # [name, lat, lon, category]
+        "general": general,
+    }
+    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(OUT, "wb", compresslevel=9) as handle:
+        handle.write(raw)
+    if payload["coverage"]:
+        print(f"coverage rings:    {len(payload['coverage'])} "
+              f"({sum(len(r) for r in payload['coverage'])} points)")
+    print(f"features in export: {len(data['features'])}")
+    print(f"dermatology tier:  {len(derm)}")
+    print(f"general tier:      {len(general)}")
+    print(f"raw json:          {len(raw)/1e6:.2f} MB")
+    print(f"gzipped:           {OUT.stat().st_size/1e6:.2f} MB -> {OUT}")
+
+
+if __name__ == "__main__":
+    main(
+        sys.argv[1] if len(sys.argv) > 1 else "health_facilities.geojson",
+        sys.argv[2] if len(sys.argv) > 2 else None,
+    )

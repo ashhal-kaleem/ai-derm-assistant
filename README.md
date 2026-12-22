@@ -101,7 +101,7 @@ headers, and request-id access logs that never log bodies or query strings.
 | `POST /clinical-summary` | Plain-language educational summary for a result |
 | `POST /report` | PDF report for a result |
 | `GET/POST /history`, `GET /history/lesions`, `GET /history/{lesion_id}` | Longitudinal lesion history (Supabase Auth) |
-| `GET /clinics` | Nearby dermatology clinics (OpenStreetMap Overpass) |
+| `GET /clinics` | Nearby dermatology clinics: bundled OSM snapshot first, live Overpass only outside its coverage |
 | `POST /feedback`, `GET /feedback/summary` | Result feedback; summary is admin-only |
 
 ## Run it locally
@@ -154,6 +154,58 @@ status written here, which goes stale as soon as an environment changes.
 
 The deployed hostnames are not listed in this repository on purpose; take them
 from the Vercel project.
+
+## Clinic data
+
+`/clinics` answers from a bundled snapshot of OpenStreetMap health facilities,
+searched in-process, so a demo never depends on a public API staying up.
+
+| | |
+|---|---|
+| Source | [Humanitarian OpenStreetMap Team export on HDX](https://data.humdata.org/dataset/hotosm_ind_health_facilities), dataset `hotosm_ind_health_facilities` |
+| Licence | Open Database License (ODbL 1.0), © OpenStreetMap contributors |
+| Snapshot | 2026-10-09 (export generated 2026-10-11) |
+| Records in the export | 139,664 health facilities |
+| Bundled after filtering | 1,268 dermatology-tier, 75,791 general-tier (4.5 MB JSON, 1.2 MB gzipped) |
+| File | `backend/data/india_health_facilities.json.gz`, loaded lazily on first request |
+
+The dermatology tier is `healthcare=dermatology`, then
+`healthcare:speciality` containing `dermatolog`, then names matching
+derma/skin/laser/cosmetic/aesthetic on clinics, doctors and hospitals. Names
+that only say "laser" are often eye centres, so they rank behind the rest.
+General clinics and hospitals are a separate tier and only fill slots the
+dermatologists leave.
+
+Coordinates are tested against the country outline the export was clipped to
+(geoBoundaries gbOpen IND ADM0, simplified), not a bounding box, so Lahore,
+Kathmandu and Dhaka fall through to the live tiers rather than getting an empty
+answer.
+
+The lookup is three tiers, and the response says which one answered (`source`):
+
+| Tier | Source | When |
+|---|---|---|
+| 1 | `bundled` | Any coordinate inside the snapshot's coverage. In-process, no network, no key. |
+| 2 | `geoapify` | Anywhere else, when `GEOAPIFY_API_KEY` is set. [Geoapify Places](https://apidocs.geoapify.com/docs/places/) (free plan: 3,000 credits a day, one credit per 20 places). |
+| 3 | `overpass` | Anywhere else, when Geoapify is unset or failing. Best effort, with the busy/broken distinction and timeouts in `backend/src/services/geolocation_service.py`. |
+
+A Geoapify failure falls through to Overpass; it never fails the request. With
+the key unset, tier 2 is inert and the service behaves exactly as tiers 1 + 3.
+Geoapify's free plan requires a follow link to Geoapify next to the data it
+served, so the page prints it for that tier, along with the OSM attribution.
+
+The data is a snapshot, not a live feed. The response carries the snapshot date
+and the attribution, and the page prints them under the results, which the ODbL
+requires.
+
+To rebuild after a refresh:
+
+```bash
+cd backend
+python3 scripts/build_clinic_dataset.py health_facilities.geojson geoBoundaries-IND-ADM0_simplified.geojson
+```
+
+Update `SNAPSHOT` in that script and this table when you do.
 
 ## Limitations
 

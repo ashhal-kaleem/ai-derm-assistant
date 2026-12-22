@@ -130,6 +130,12 @@ class ClinicSearchResponse(BaseModel):
     clinics: List[ClinicItem]
     status: str = "ok"
     message: Optional[str] = None
+    # Which tier answered: "bundled" (the snapshot in the repo) or "overpass"
+    # (a live query, only for points the snapshot does not cover).
+    source: Optional[str] = None
+    # The snapshot date and the attribution the ODbL licence requires.
+    data_snapshot: Optional[str] = None
+    attribution: Optional[str] = None
     # Why the search failed, when it did: "busy" is worth retrying, "broken" and
     # "unreachable" are not the caller's fault and need different wording.
     reason: Optional[str] = None

@@ -47,7 +47,11 @@ from src.domain.models import (
     CLASS_NAMES,
     normalize_anatomical_site,
 )
-from src.services.geolocation_service import ClinicSearchError, GeolocationService
+from src.services.geolocation_service import (
+    EMPTY_MESSAGE,
+    ClinicSearchError,
+    GeolocationService,
+)
 from src.services.groq_service import GroqService
 from src.services.history_service import HistoryService
 from src.services.inference_service import InferenceService
@@ -458,10 +462,14 @@ def find_nearby_clinics(
     geo_service: GeolocationService = Depends(get_geolocation_service),
 ):
     """
-    Fetch verified nearby dermatologists and medical centers via OpenStreetMap Overpass with fallback.
+    Nearby dermatologists and skin clinics.
+
+    Answered from the bundled OSM snapshot in-process for covered coordinates
+    (India), and from a live Overpass query only where the snapshot does not
+    reach. An empty list is a real answer; 503 means the live tier failed.
     """
     try:
-        raw_clinics = geo_service.search_clinics(lat=lat, lon=lon, radius_km=radius_km)
+        result = geo_service.search(lat=lat, lon=lon, radius_km=radius_km)
     except ClinicSearchError as exc:
         # 503, not 200: a map outage is a failure of this endpoint, and monitoring
         # and retries have to be able to see it. The body still carries the reason
@@ -474,7 +482,13 @@ def find_nearby_clinics(
             reason=exc.reason,
         )
         return JSONResponse(status_code=503, content=body.model_dump())
-    return ClinicSearchResponse(clinics=[ClinicItem(**c) for c in raw_clinics])
+    return ClinicSearchResponse(
+        clinics=[ClinicItem(**c) for c in result.clinics],
+        message=None if result.clinics else EMPTY_MESSAGE,
+        source=result.source,
+        data_snapshot=result.snapshot,
+        attribution=result.attribution,
+    )
 
 
 @router.post("/clinical-summary", response_model=ClinicalSummaryResponse, tags=["Advisory"], dependencies=[Depends(enforce_rate_limit)])

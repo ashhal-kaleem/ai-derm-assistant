@@ -4,6 +4,7 @@ import urllib.error
 
 import pytest
 
+import src.services.clinic_dataset as clinic_dataset
 import src.services.geolocation_service as geo
 from src.services.geolocation_service import ClinicSearchError, GeolocationService
 
@@ -242,3 +243,111 @@ def test_queries_are_bounded_and_narrow():
     # Dermatology query must not pull every clinic in the city.
     assert 'nwr["amenity"~"^(clinic|doctors|hospital)$"]["name"]' not in derm
     assert 'nwr["amenity"~"^(clinic|doctors|hospital)$"]["name"]' in fill
+
+
+# ---------------------------------------------------------------- bundled tier
+# The India snapshot in the repo answers in-process. These tests pin the parts
+# the licence and the product both depend on: the date and attribution travel
+# with the data, dermatologists come first, and no request for a covered point
+# ever waits on Overpass.
+
+NAGPUR = (21.1458, 79.0882)
+MUMBAI = (19.0760, 72.8777)
+PUNE = (18.5204, 73.8567)
+DELHI = (28.6139, 77.2090)
+LONDON = (51.5074, -0.1278)
+
+
+def test_bundled_coverage_bounds():
+    assert clinic_dataset.covers(*NAGPUR)
+    assert clinic_dataset.covers(*DELHI)
+    assert not clinic_dataset.covers(*LONDON)
+    assert not clinic_dataset.covers(40.7128, -74.0060)
+
+
+def test_bundled_snapshot_is_odbl_and_dated():
+    dataset = clinic_dataset.get_dataset()
+    assert dataset.snapshot == "2026-10-09"
+    assert "ODbL" in dataset.attribution
+    assert "OpenStreetMap" in dataset.attribution
+    assert len(dataset.dermatology) > 1000
+    assert len(dataset.general) > 10000
+
+
+@pytest.mark.parametrize("point", [NAGPUR, MUMBAI, PUNE, DELHI])
+def test_indian_cities_return_real_skin_clinics(point):
+    result = GeolocationService().search(point[0], point[1], 10)
+    assert result.source == geo.SOURCE_BUNDLED
+    assert result.snapshot == "2026-10-09"
+    assert result.clinics, "the bundled snapshot should cover every metro"
+    assert result.clinics[0]["is_dermatology"]
+    assert result.clinics[0]["name"]
+    assert result.clinics[0]["distance_km"] <= 10
+    flags = [c["is_dermatology"] for c in result.clinics]
+    assert flags == sorted(flags, reverse=True), "dermatologists first, then the general tier"
+    general = [c["distance_km"] for c in result.clinics if not c["is_dermatology"]]
+    assert general == sorted(general), "nearest first inside the general tier"
+    assert result.clinics[0]["directions_url"].startswith("https://www.google.com/maps/dir/")
+
+
+def test_covered_coordinates_never_call_overpass(monkeypatch):
+    def explode(*args, **kwargs):
+        raise AssertionError("Overpass must not be reached for a covered coordinate")
+
+    monkeypatch.setattr(GeolocationService, "search_clinics", explode)
+    result = GeolocationService().search(*MUMBAI, 10)
+    assert result.source == geo.SOURCE_BUNDLED
+    assert result.clinics
+
+
+def test_outside_coverage_falls_back_to_the_live_tier(monkeypatch):
+    svc = GeolocationService()
+    monkeypatch.setattr(svc, "_query", lambda query: {"elements": [
+        {"type": "node", "lat": 51.5074, "lon": -0.1278,
+         "tags": {"healthcare": "doctor", "healthcare:speciality": "dermatology", "name": "London Skin Clinic"}},
+    ]})
+    result = svc.search(LONDON[0], LONDON[1], 10)
+    assert result.source == geo.SOURCE_LIVE
+    assert result.snapshot is None
+    assert [c["name"] for c in result.clinics] == ["London Skin Clinic"]
+
+
+def test_radius_is_respected_and_bounded():
+    svc = GeolocationService()
+    near = svc.search(NAGPUR[0], NAGPUR[1], 1)
+    wide = svc.search(NAGPUR[0], NAGPUR[1], 50)
+    assert all(c["distance_km"] <= 1.0 for c in near.clinics)
+    assert all(c["distance_km"] <= 50.0 for c in wide.clinics)
+    assert len(wide.clinics) >= len(near.clinics)
+    assert len(wide.clinics) <= geo.MAX_RESULTS
+
+
+def test_empty_bundled_answer_is_a_real_answer():
+    """Rural Rajasthan has no mapped skin clinic; that is a 200 with a sentence,
+    never a service error, because there is no service involved."""
+    from fastapi.testclient import TestClient
+    from src.api.main import app
+
+    with TestClient(app) as client:
+        response = client.get("/clinics?lat=26.0&lon=71.0")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["clinics"] == []
+    assert body["status"] == "ok"
+    assert body["message"] == geo.EMPTY_MESSAGE
+    assert body["source"] == geo.SOURCE_BUNDLED
+    assert body["reason"] is None
+
+
+def test_route_carries_the_licence_fields():
+    from fastapi.testclient import TestClient
+    from src.api.main import app
+
+    with TestClient(app) as client:
+        response = client.get(f"/clinics?lat={NAGPUR[0]}&lon={NAGPUR[1]}")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["source"] == geo.SOURCE_BUNDLED
+    assert body["data_snapshot"] == "2026-10-09"
+    assert "ODbL" in body["attribution"]
+    assert body["clinics"][0]["is_dermatology"] is True

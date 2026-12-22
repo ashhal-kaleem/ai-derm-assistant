@@ -55,19 +55,24 @@ def test_rate_limiter_prunes_expired_keys():
 
 
 def test_clinics_endpoint_is_rate_limited():
-    """The clinic search calls a public Overpass API on our behalf.
+    """The clinic search can reach a public Overpass API on our behalf.
 
-    Unthrottled, one client can exhaust the quota or get the server's IP
-    banned, which takes the feature down for everyone.
+    Covered coordinates are answered from the bundled snapshot, but a request
+    outside that coverage still goes out live, so an unthrottled client could
+    exhaust the quota or get the server's IP banned.
     """
     from fastapi.testclient import TestClient
     from src.api.dependencies import get_geolocation_service
     from src.api.main import app
     import src.core.rate_limit as rl
 
+    from src.services.geolocation_service import ClinicSearchResult
+
     class _StubGeo:
-        def search_clinics(self, lat: float, lon: float, radius_km: float):
-            return []
+        def search(self, lat: float, lon: float, radius_km: float):
+            return ClinicSearchResult(
+                clinics=[], source="bundled", attribution="test", snapshot="2026-10-09"
+            )
 
     settings = get_settings()
     original = settings.RATE_LIMIT_PER_MINUTE

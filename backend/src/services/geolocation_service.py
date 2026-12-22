@@ -1,14 +1,16 @@
-"""Geolocation service: nearby dermatologists and medical centres from OpenStreetMap Overpass.
+"""Geolocation service: nearby dermatologists, answered from a bundled snapshot
+first and from a live Overpass query only as a second tier.
 
-Overpass is a free, public service and it fails in ways that look alike from the
-outside: an instance at capacity answers 502, one with a broken database answers
-200 with an HTML error page, and one that is simply gone times out. This module
-keeps those apart, because the user-facing message and whether a retry is worth
-it depend on which one happened.
+Tier one is the bundled India snapshot in clinic_dataset: in-process, always
+available, and fast enough that a request never waits on anybody else's server.
 
-The query is deliberately cheap: dermatology providers are fetched first with a
-bounded result set, and general clinics only fill the remaining slots when there
-are not enough dermatologists nearby.
+Tier two is OpenStreetMap Overpass, used only for coordinates the snapshot does
+not cover. Overpass is free and public, so it fails in ways that look alike from
+the outside: an instance at capacity answers 502, one with a broken database
+answers 200 with an HTML error page, and one that is simply gone times out. This
+module keeps those apart, because the user-facing message and whether a retry is
+worth it depend on which one happened. A live query never runs for a point the
+bundled data covers, so it can never slow down or break an India request.
 """
 
 import json
@@ -19,7 +21,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Set, Tuple
+
+from src.services import clinic_dataset, geoapify_provider
 
 logger = logging.getLogger("dermassist.geolocation")
 
@@ -48,6 +53,26 @@ USER_MESSAGES = {
 }
 
 _BUSY_STATUS_CODES = (429, 500, 502, 503, 504)
+
+# Which tier answered, so the page can say where its data came from.
+SOURCE_BUNDLED = "bundled"
+SOURCE_GEOAPIFY = "geoapify"
+SOURCE_LIVE = "overpass"
+BUNDLED_ATTRIBUTION = "© OpenStreetMap contributors, ODbL 1.0"
+LIVE_ATTRIBUTION = "© OpenStreetMap contributors, ODbL 1.0"
+# Said when a search worked and simply found nothing. Never a service error:
+# the bundled tier has no service to be down.
+EMPTY_MESSAGE = "No skin doctors in our dataset for this area."
+
+
+@dataclass
+class ClinicSearchResult:
+    """Clinics plus where they came from."""
+
+    clinics: List[Dict[str, Any]]
+    source: str
+    attribution: str
+    snapshot: Optional[str] = None
 
 
 def calculate_haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -288,8 +313,45 @@ class GeolocationService:
 
     # ------------------------------------------------------------------ public
 
+    def search(self, lat: float, lon: float, radius_km: float = 10.0) -> ClinicSearchResult:
+        """Answer from the bundled snapshot when it covers the point, else live.
+
+        Only the live tier can raise ClinicSearchError; the bundled tier has no
+        upstream to fail.
+        """
+        radius = min(max(1.0, float(radius_km)), 50.0)
+        if clinic_dataset.covers(lat, lon):
+            dataset = clinic_dataset.get_dataset()
+            return ClinicSearchResult(
+                clinics=dataset.search(lat, lon, radius, MAX_RESULTS),
+                source=SOURCE_BUNDLED,
+                attribution=dataset.attribution,
+                snapshot=dataset.snapshot,
+            )
+        # Tier two: Geoapify, worldwide, only when a key is configured. It is
+        # inert without one, and any failure falls through to Overpass rather
+        # than failing the request.
+        if geoapify_provider.is_configured():
+            try:
+                return ClinicSearchResult(
+                    clinics=geoapify_provider.search(lat, lon, radius, MAX_RESULTS),
+                    source=SOURCE_GEOAPIFY,
+                    attribution=geoapify_provider.ATTRIBUTION,
+                    snapshot=None,
+                )
+            except geoapify_provider.GeoapifyError as exc:
+                logger.warning("Geoapify unavailable (%s); falling back to Overpass", exc)
+
+        # Tier three: Overpass, best effort.
+        return ClinicSearchResult(
+            clinics=self.search_clinics(lat=lat, lon=lon, radius_km=radius),
+            source=SOURCE_LIVE,
+            attribution=LIVE_ATTRIBUTION,
+            snapshot=None,
+        )
+
     def search_clinics(self, lat: float, lon: float, radius_km: float = 10.0) -> List[Dict[str, Any]]:
-        """Return up to MAX_RESULTS places: dermatology providers first, each group nearest first.
+        """Live Overpass search: up to MAX_RESULTS places, dermatology providers first.
 
         Raises ClinicSearchError when no mirror could answer the dermatology query.
         A failure of the optional fill query does not fail the search: a short list

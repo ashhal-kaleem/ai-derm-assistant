@@ -142,3 +142,27 @@ def test_history_service_preserves_valid_thumb_and_user_isolation():
     assert t1["visits"][0]["image_thumb"] == thumb
     assert t1["visits"][0]["change_detected"] is False
     assert t1["visits"][0]["change_reasons"] == []
+
+
+def test_anonymous_writes_use_service_role_client():
+    """A free, no-login scan has no user JWT.
+
+    Under the RLS lockdown the anon key cannot insert into `scans`, so the write
+    must go through service_role or the row is silently dropped.
+    """
+    from src.infrastructure.supabase_client import SupabaseCloudClient
+
+    client = SupabaseCloudClient(url="https://example.supabase.co", key="anon-key",
+                                 service_role_key="service-role-key")
+    anon = object()
+    service = object()
+    client.client = anon
+    client.service_client = service
+
+    # No JWT: anonymous user, must write as service_role.
+    assert client._write_client(None) is service
+    # Signed-in user: stays scoped to that user's JWT path.
+    assert client._write_client("some-user-jwt") is not service
+    # No service_role configured: fall back rather than return None.
+    client.service_client = None
+    assert client._write_client(None) is anon

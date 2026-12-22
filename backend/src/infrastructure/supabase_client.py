@@ -70,6 +70,19 @@ class SupabaseCloudClient:
             options=ClientOptions(headers={"Authorization": f"Bearer {user_jwt}"}),
         )
 
+    def _write_client(self, user_jwt: Optional[str] = None) -> Optional[Any]:
+        """Client for writes.
+
+        A signed-in user's JWT when we have one, otherwise the service_role
+        client. The app is free to use with no login, so an anonymous scan has
+        no JWT; under the RLS lockdown the anon key cannot insert, and the row
+        would be silently dropped. service_role writes from the server keep the
+        table locked to browsers while still persisting anonymous scans.
+        """
+        if user_jwt:
+            return self._client_for_jwt(user_jwt)
+        return self.service_client or self.client
+
     def verify_access_token(self, token: str) -> Optional[Dict[str, str]]:
         """Validate a Supabase Auth JWT and return {'id', 'email'} or None."""
         if self.client is None or not token:
@@ -94,7 +107,7 @@ class SupabaseCloudClient:
     ) -> Optional[str]:
         """Upload image/heatmap bytes to Supabase Cloud Storage and return public URL.
         Returns None if upload fails or credentials are not configured."""
-        db = self._client_for_jwt(user_jwt)
+        db = self._write_client(user_jwt)
         if db is not None:
             try:
                 unique_path = f"{uuid.uuid4()}_{file_name}"
@@ -110,7 +123,7 @@ class SupabaseCloudClient:
 
     def insert_scan(self, scan_data: Dict[str, Any], user_jwt: Optional[str] = None) -> Dict[str, Any]:
         """Persist diagnostic scan record to Supabase 'scans' table."""
-        db = self._client_for_jwt(user_jwt)
+        db = self._write_client(user_jwt)
         if db is not None:
             try:
                 response = db.table("scans").insert(scan_data).execute()
@@ -155,7 +168,7 @@ class SupabaseCloudClient:
 
     def insert_lesion_visit(self, visit_data: Dict[str, Any], user_jwt: Optional[str] = None) -> Dict[str, Any]:
         """Persist a longitudinal lesion visit record to Supabase."""
-        db = self._client_for_jwt(user_jwt)
+        db = self._write_client(user_jwt)
         if db is not None:
             try:
                 response = db.table("lesion_visits").insert(visit_data).execute()

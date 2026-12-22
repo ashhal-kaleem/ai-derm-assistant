@@ -39,6 +39,11 @@ class Settings(BaseSettings):
     GROQ_MODEL: str = "openai/gpt-oss-120b"
     GROQ_TIMEOUT_SECONDS: float = 8.0  # per request; on timeout the static summary is used
     
+    # Geoapify Places API: the worldwide live tier. Unset means the live tier
+    # falls through to Overpass, so a deploy without the key still works.
+    GEOAPIFY_API_KEY: Optional[str] = Field(default=None, repr=False)
+    GEOAPIFY_TIMEOUT_SECONDS: float = 8.0
+
     # Supabase Persistence (Secret masked in __repr__)
     SUPABASE_URL: Optional[str] = None
     SUPABASE_KEY: Optional[str] = Field(default=None, repr=False)

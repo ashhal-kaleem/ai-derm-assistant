@@ -1,0 +1,176 @@
+"""Geoapify is the worldwide live tier: inert without a key, and never able to
+break a request when it is configured but failing."""
+
+import json
+import urllib.error
+
+import pytest
+
+import src.services.geoapify_provider as geoapify
+import src.services.geolocation_service as geo
+from src.services.geolocation_service import ClinicSearchError, GeolocationService
+
+
+class _Settings:
+    GEOAPIFY_API_KEY = "test-key-123"
+
+
+class _FakeResponse:
+    def __init__(self, payload):
+        self._payload = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+
+    def read(self, *args):
+        return self._payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+DERM_FEATURE = {
+    "type": "Feature",
+    "geometry": {"type": "Point", "coordinates": [-0.1278, 51.5074]},
+    "properties": {
+        "name": "London Skin Clinic",
+        "lat": 51.5074,
+        "lon": -0.1278,
+        "distance": 450,
+        "address_line1": "12 Harley Street",
+        "address_line2": "London W1G 9PQ, United Kingdom",
+        "categories": ["healthcare.clinic_or_praxis.dermatology", "healthcare"],
+        "place_id": "abc",
+        "datasource": {"raw": {"phone": "+44 20 7000 0000"}},
+    },
+}
+
+GENERAL_FEATURE = {
+    "type": "Feature",
+    "geometry": {"type": "Point", "coordinates": [-0.1400, 51.5100]},
+    "properties": {
+        "name": "Marylebone Hospital",
+        "lat": 51.5100,
+        "lon": -0.1400,
+        "distance": 1200,
+        "address_line1": "1 Marylebone Road",
+        "categories": ["healthcare.hospital"],
+        "place_id": "def",
+    },
+}
+
+
+def _patch(monkeypatch, features_by_call):
+    calls = []
+
+    def fake_urlopen(url, timeout=None):
+        calls.append(url)
+        return _FakeResponse({"type": "FeatureCollection", "features": features_by_call[len(calls) - 1]})
+
+    monkeypatch.setattr(geoapify.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(geoapify, "get_settings", lambda: _Settings())
+    return calls
+
+
+def test_unset_key_is_inert(monkeypatch):
+    class _Empty:
+        GEOAPIFY_API_KEY = None
+
+    monkeypatch.setattr(geoapify, "get_settings", lambda: _Empty())
+    assert geoapify.is_configured() is False
+    with pytest.raises(geoapify.GeoapifyError):
+        geoapify.search(51.5074, -0.1278, 10, 12)
+
+
+def test_placeholder_key_counts_as_unset(monkeypatch):
+    class _Placeholder:
+        GEOAPIFY_API_KEY = "your_geoapify_api_key_here"
+
+    monkeypatch.setattr(geoapify, "get_settings", lambda: _Placeholder())
+    assert geoapify.is_configured() is False
+
+
+def test_request_uses_documented_parameters(monkeypatch):
+    calls = _patch(monkeypatch, [[DERM_FEATURE], []])
+    geoapify.search(51.5074, -0.1278, 10, 12)
+    first = calls[0]
+    assert first.startswith("https://api.geoapify.com/v2/places?")
+    assert "categories=healthcare.clinic_or_praxis.dermatology" in first
+    assert "filter=circle%3A-0.1278%2C51.5074%2C10000" in first
+    assert "bias=proximity%3A-0.1278%2C51.5074" in first
+    assert "limit=12" in first
+    assert "apiKey=test-key-123" in first
+    # The fill request asks for the wider healthcare set.
+    assert "categories=healthcare.clinic_or_praxis%2Chealthcare.hospital" in calls[1]
+
+
+def test_response_maps_onto_clinic_items(monkeypatch):
+    _patch(monkeypatch, [[DERM_FEATURE], [GENERAL_FEATURE]])
+    out = geoapify.search(51.5074, -0.1278, 10, 12)
+    assert [c["name"] for c in out] == ["London Skin Clinic", "Marylebone Hospital"]
+    derm, general = out
+    assert derm["is_dermatology"] is True
+    assert derm["category"] == "Dermatology"
+    assert derm["distance_km"] == 0.45
+    assert derm["address"].startswith("12 Harley Street")
+    assert derm["phone"] == "+44 20 7000 0000"
+    assert derm["directions_url"].startswith("https://www.google.com/maps/dir/")
+    assert general["is_dermatology"] is False
+    assert general["category"] == "Hospital"
+
+
+def test_http_error_becomes_geoapify_error(monkeypatch):
+    def fake_urlopen(url, timeout=None):
+        raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)
+
+    monkeypatch.setattr(geoapify.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(geoapify, "get_settings", lambda: _Settings())
+    with pytest.raises(geoapify.GeoapifyError):
+        geoapify.search(51.5074, -0.1278, 10, 12)
+
+
+def test_failing_geoapify_falls_through_to_overpass(monkeypatch):
+    monkeypatch.setattr(geoapify, "get_settings", lambda: _Settings())
+
+    def boom(*args, **kwargs):
+        raise geoapify.GeoapifyError("HTTP 429 from Geoapify")
+
+    monkeypatch.setattr(geoapify, "search", boom)
+    svc = GeolocationService()
+    monkeypatch.setattr(svc, "_query", lambda query: {"elements": [
+        {"type": "node", "lat": 51.5074, "lon": -0.1278,
+         "tags": {"healthcare": "doctor", "healthcare:speciality": "dermatology", "name": "London Skin Clinic"}},
+    ]})
+    result = svc.search(51.5074, -0.1278, 10)
+    assert result.source == geo.SOURCE_LIVE
+    assert [c["name"] for c in result.clinics] == ["London Skin Clinic"]
+
+
+def test_configured_geoapify_answers_before_overpass(monkeypatch):
+    monkeypatch.setattr(geoapify, "get_settings", lambda: _Settings())
+    monkeypatch.setattr(geoapify, "search", lambda lat, lon, radius, limit: [
+        {"name": "Geo Clinic", "lat": lat, "lon": lon, "distance_km": 0.4, "address": None,
+         "phone": None, "category": "Dermatology", "is_dermatology": True,
+         "directions_url": "https://www.google.com/maps/dir/?api=1&destination=51.5,-0.1"},
+    ])
+    svc = GeolocationService()
+
+    def overpass_must_not_run(*args, **kwargs):
+        raise AssertionError("Overpass should not run while Geoapify answers")
+
+    monkeypatch.setattr(svc, "search_clinics", overpass_must_not_run)
+    result = svc.search(51.5074, -0.1278, 10)
+    assert result.source == geo.SOURCE_GEOAPIFY
+    assert [c["name"] for c in result.clinics] == ["Geo Clinic"]
+
+
+def test_india_still_never_reaches_geoapify(monkeypatch):
+    monkeypatch.setattr(geoapify, "get_settings", lambda: _Settings())
+
+    def geoapify_must_not_run(*args, **kwargs):
+        raise AssertionError("Geoapify must not be used for covered coordinates")
+
+    monkeypatch.setattr(geoapify, "search", geoapify_must_not_run)
+    result = GeolocationService().search(21.1458, 79.0882, 10)
+    assert result.source == geo.SOURCE_BUNDLED
+    assert result.clinics

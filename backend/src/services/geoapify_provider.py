@@ -1,0 +1,175 @@
+"""Geoapify Places: the worldwide live tier.
+
+Geoapify is a Places API over OpenStreetMap-derived data with a free plan that
+works in production (3,000 credits a day, one credit per 20 places returned).
+It is used only for coordinates the bundled snapshot does not cover, and only
+when GEOAPIFY_API_KEY is set; with the key unset this module is inert and the
+live tier falls through to Overpass.
+
+Docs: https://apidocs.geoapify.com/docs/places/
+Request used: GET https://api.geoapify.com/v2/places with
+  categories  healthcare.clinic_or_praxis.dermatology, then
+              healthcare.clinic_or_praxis,healthcare.hospital for the fill
+  filter      circle:lon,lat,radiusMetres   (limit results to the radius)
+  bias        proximity:lon,lat             (so the response carries distance)
+  limit       up to MAX_RESULTS
+  lang        en
+  apiKey      the key
+
+Attribution: OSM attribution is always required and Geoapify attribution is
+required on the free plan ("Powered by Geoapify" as a follow link near the
+information shown). The frontend renders both for this tier.
+"""
+
+import json
+import logging
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any, Dict, List, Optional
+
+from src.core.config import get_settings, is_real_secret
+
+logger = logging.getLogger("dermassist.geoapify")
+
+PLACES_URL = "https://api.geoapify.com/v2/places"
+DERM_CATEGORIES = "healthcare.clinic_or_praxis.dermatology"
+FILL_CATEGORIES = "healthcare.clinic_or_praxis,healthcare.hospital"
+TIMEOUT_SECONDS = 8.0
+SOURCE = "geoapify"
+ATTRIBUTION = "© OpenStreetMap contributors, ODbL 1.0"
+# Same name rule as the bundled tier: tags first, then a name that says skin.
+DERM_KEYWORDS = ("derma", "skin", "cutaneous", "laser", "aesthetic", "cosmetic")
+
+
+class GeoapifyError(RuntimeError):
+    """The provider could not answer. The caller falls through to Overpass."""
+
+
+def is_configured() -> bool:
+    """True only when a real key is configured; placeholders count as unset."""
+    return is_real_secret(get_settings().GEOAPIFY_API_KEY)
+
+
+def _distance_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    import math
+
+    radius = 6371.0
+    dlat = math.radians(lat2 - lat1)
+    dlon = math.radians(lon2 - lon1)
+    a = (
+        math.sin(dlat / 2.0) ** 2
+        + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(dlon / 2.0) ** 2
+    )
+    return round(radius * 2.0 * math.atan2(math.sqrt(a), math.sqrt(1.0 - a)), 2)
+
+
+def _request(categories: str, lat: float, lon: float, radius_m: int, limit: int, key: str) -> List[Dict[str, Any]]:
+    params = {
+        "categories": categories,
+        "filter": f"circle:{lon},{lat},{int(radius_m)}",
+        "bias": f"proximity:{lon},{lat}",
+        "limit": str(int(limit)),
+        "lang": "en",
+        "apiKey": key,
+    }
+    url = PLACES_URL + "?" + urllib.parse.urlencode(params)
+    try:
+        with urllib.request.urlopen(url, timeout=TIMEOUT_SECONDS) as response:
+            raw = response.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        raise GeoapifyError(f"HTTP {exc.code} from Geoapify") from exc
+    except Exception as exc:  # noqa: BLE001 - network layer, any failure means "no live answer"
+        raise GeoapifyError(f"Geoapify request failed: {exc}") from exc
+    try:
+        payload = json.loads(raw)
+    except ValueError as exc:
+        raise GeoapifyError("Geoapify returned a non-JSON body") from exc
+    if not isinstance(payload, dict):
+        raise GeoapifyError("Geoapify returned an unexpected payload")
+    return payload.get("features") or []
+
+
+def _category_label(categories: List[str], is_dermatology: bool) -> str:
+    if is_dermatology:
+        return "Dermatology"
+    for needle, label in (("hospital", "Hospital"), ("clinic_or_praxis", "Clinic")):
+        if any(needle in category for category in categories):
+            return label
+    if categories:
+        return str(categories[0]).split(".")[-1].replace("_", " ").title()
+    return "Clinic"
+
+
+def _clinic(feature: Dict[str, Any], lat: float, lon: float) -> Optional[Dict[str, Any]]:
+    props = feature.get("properties") or {}
+    name = (props.get("name") or props.get("address_line1") or "").strip()
+    if not name:
+        return None
+
+    p_lat, p_lon = props.get("lat"), props.get("lon")
+    if p_lat is None or p_lon is None:
+        coords = ((feature.get("geometry") or {}).get("coordinates")) or []
+        if len(coords) < 2:
+            return None
+        p_lon, p_lat = coords[0], coords[1]
+    p_lat, p_lon = float(p_lat), float(p_lon)
+
+    distance_m = props.get("distance")
+    distance = round(distance_m / 1000.0, 2) if isinstance(distance_m, (int, float)) else _distance_km(lat, lon, p_lat, p_lon)
+
+    address = ", ".join(
+        part for part in (props.get("address_line1"), props.get("address_line2")) if part
+    ) or props.get("formatted")
+
+    categories = props.get("categories") or []
+    is_derm = any("dermatolog" in str(c) for c in categories) or any(
+        keyword in name.lower() for keyword in DERM_KEYWORDS
+    )
+
+    raw = ((props.get("datasource") or {}).get("raw")) or {}
+    phone = raw.get("phone") or raw.get("contact:phone")
+
+    return {
+        "name": name,
+        "lat": p_lat,
+        "lon": p_lon,
+        "distance_km": distance,
+        "address": address,
+        "phone": phone,
+        "category": _category_label(categories, is_derm),
+        "is_dermatology": is_derm,
+        "directions_url": f"https://www.google.com/maps/dir/?api=1&destination={p_lat},{p_lon}",
+    }
+
+
+def search(lat: float, lon: float, radius_km: float, limit: int = 12) -> List[Dict[str, Any]]:
+    """Dermatologists first, then general clinics filling the remaining slots.
+
+    Raises GeoapifyError when the provider is unusable (unset key, HTTP error,
+    bad payload) so the caller can fall through to the next live tier.
+    """
+    key = get_settings().GEOAPIFY_API_KEY
+    if not is_real_secret(key):
+        raise GeoapifyError("GEOAPIFY_API_KEY is not configured")
+
+    radius_m = int(min(max(1.0, float(radius_km)), 50.0) * 1000)
+    clinics: List[Dict[str, Any]] = []
+    seen = set()
+
+    for features in (
+        _request(DERM_CATEGORIES, lat, lon, radius_m, limit, key),
+        _request(FILL_CATEGORIES, lat, lon, radius_m, limit, key),
+    ):
+        for feature in features:
+            clinic = _clinic(feature, lat, lon)
+            if not clinic:
+                continue
+            key_tuple = (clinic["name"].lower(), round(clinic["lat"], 3), round(clinic["lon"], 3))
+            if key_tuple in seen:
+                continue
+            seen.add(key_tuple)
+            clinics.append(clinic)
+
+    clinics.sort(key=lambda c: (not c["is_dermatology"], c["distance_km"]))
+    return clinics[:limit]

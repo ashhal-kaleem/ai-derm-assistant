@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    { "source": "/scan", "destination": "/index.html" },
+    { "source": "/result", "destination": "/index.html" },
+    { "source": "/clinics", "destination": "/index.html" },
+    { "source": "/about", "destination": "/index.html" }
+  ]
+}

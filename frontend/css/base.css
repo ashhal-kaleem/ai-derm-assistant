@@ -1,0 +1,27 @@
+/* Reset, typography and the elements every page shares. */
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--paper);color:var(--ink);font-family:var(--font-body);-webkit-font-smoothing:antialiased}
+a{color:var(--ink);text-decoration:none}
+.page{max-width:1312px;margin:0 auto;padding:18px 52px 0;min-height:100vh;display:flex;flex-direction:column}
+header{display:flex;justify-content:space-between;align-items:baseline;padding-bottom:14px;border-bottom:var(--rule)}
+.logo{font-family:var(--font-display);font-size:34px;letter-spacing:-.5px}
+nav{display:flex;gap:26px;font-size:20px}
+nav a{padding-bottom:3px}
+nav a.active{border-bottom:2px solid var(--ink)}
+footer{margin-top:auto;border-top:var(--rule);padding:13px 0 16px;display:flex;justify-content:space-between;font-size:15px}
+footer .fl{display:flex;gap:18px}
+h1{font-family:var(--font-display);font-weight:400;letter-spacing:-2px;line-height:1.02}
+.btn{display:inline-block;background:#0a0a0a;color:var(--paper);padding:14px 22px;font-size:19px;border:1.5px solid #0a0a0a;cursor:pointer;text-align:center}
+.btn.light{background:transparent;color:var(--ink)}
+.rule{border-top:var(--rule)}
+
+/* Phone widths. The header has to hold the wordmark and three links on one
+   line at 360px, so both shrink rather than wrap. */
+@media(max-width:700px){
+  .page{padding:14px 18px 0}
+  header{gap:0 12px}
+  .logo{font-size:24px;letter-spacing:-.3px}
+  nav{font-size:15px;gap:14px}
+  footer{flex-direction:column;gap:10px;font-size:13.5px;line-height:1.4}
+  .btn{font-size:17px;padding:13px 18px;white-space:nowrap}
+}

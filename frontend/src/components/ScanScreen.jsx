@@ -10,7 +10,6 @@ import { ImageScanLoader } from "@/components/ui/image-scan-loader";
 import { SpotlightCard } from "@/components/ui/spotlight-card";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import { API_BASE_URL } from "@/config";
-import { getAccessToken } from "@/lib/auth";
 
 const WORKFLOW_STEPS = [
   { id: 1, title: "1. Capture" },
@@ -132,11 +131,9 @@ export default function ScanScreen({ onAnalysisComplete, addToast }) {
     }
 
     try {
-      const token = await getAccessToken();
-      const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
+      // Free to use with no login: the API persists anonymous scans itself.
       const response = await fetch(`${API_BASE_URL}/predict`, {
         method: "POST",
-        headers,
         body: formData,
       });
 

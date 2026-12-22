@@ -1,5 +1,10 @@
-export const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || 'https://ai-derm-assistant-api.vercel.app';
+// No deployed hostname is hardcoded here: the repo is public and Fardin does not
+// want the backend URL in it. Production supplies VITE_API_BASE_URL; a local dev
+// build falls back to the backend on localhost so `npm run dev` still works.
+const configuredBaseUrl = import.meta.env.VITE_API_BASE_URL;
+const localDevFallback = import.meta.env.DEV ? 'http://localhost:8000' : '';
+
+export const API_BASE_URL = (configuredBaseUrl || localDevFallback).replace(/\/+$/, '');
 
 export const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL || '').replace(/\/+$/, '');
 export const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || '';

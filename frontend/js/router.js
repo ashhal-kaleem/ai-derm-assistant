@@ -4,6 +4,8 @@
 // the <main> element to render into and may return a cleanup function that
 // runs before the next view replaces it.
 
+import { reveal } from "./motion.js";
+
 const ROUTES = {
   "/": { title: "DermAssist — a second look at your skin", load: () => import("./views/home.js"), nav: "" },
   "/scan": { title: "Scan — DermAssist", load: () => import("./views/scan.js"), nav: "scan" },
@@ -48,6 +50,16 @@ async function render(path) {
   view.className = module.className || "";
   view.innerHTML = "";
   cleanup = (await module.render(view)) || null;
+
+  // Every view's [data-reveal] nodes are staggered here, so no view has to
+  // remember to do it. Content added later staggers itself.
+  reveal(view);
+
+  // Re-adding the class after a reflow restarts the animation, which a plain
+  // innerHTML swap would not do.
+  view.classList.remove("view-enter");
+  void view.offsetWidth;
+  view.classList.add("view-enter");
 
   window.scrollTo(0, 0);
   document.dispatchEvent(new CustomEvent("view:rendered", { detail: { path } }));

@@ -12,8 +12,8 @@ export function render(root) {
   <img src="/assets/hero.svg" width="598" height="325" alt="Illustration of a mole being examined">
 </section>
 <section class="steps">
-  <div><b>01</b>Photograph</div>
-  <div><b>02</b>Add age and body site (optional)</div>
-  <div><b>03</b>Read the result</div>
+  <div data-reveal><b>01</b>Photograph</div>
+  <div data-reveal><b>02</b>Add age and body site (optional)</div>
+  <div data-reveal><b>03</b>Read the result</div>
 </section>`;
 }

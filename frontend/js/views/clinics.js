@@ -14,7 +14,7 @@ export function render(root) {
   <p class="status hidden" id="clinic-status" role="status" aria-live="polite"></p>
   <div id="clinic-list"></div>
 </div>
-<div class="map-wrap">
+<div class="map-wrap" data-reveal>
   <iframe id="map-frame" class="map hidden" title="Map of skin doctors near you" loading="lazy" referrerpolicy="no-referrer"></iframe>
   <p class="map-prompt" id="map-prompt">Share your location and the map fills in with the doctors closest to you.</p>
 </div>`;

@@ -2,7 +2,6 @@
 import { report } from "../api.js";
 import { getScan } from "../state.js";
 import { navigate } from "../router.js";
-import { reveal } from "../motion.js";
 import { CLASS_MEANING, CLASS_PLAIN, TIER, setStatus, surety } from "../ui.js";
 
 export const className = "";
@@ -56,6 +55,7 @@ export function render(root) {
   const meaning = root.querySelector("#meaning");
   const heading = document.createElement("h3");
   heading.textContent = "What this means";
+  heading.setAttribute("data-reveal", "");
   meaning.appendChild(heading);
   const lines = CLASS_MEANING[result.predicted_class] || [
     "The model could not describe this lesion in plain terms.",
@@ -64,6 +64,7 @@ export function render(root) {
   lines.forEach((line) => {
     const p = document.createElement("p");
     p.textContent = line;
+    p.setAttribute("data-reveal", "");
     meaning.appendChild(p);
   });
 
@@ -90,6 +91,4 @@ export function render(root) {
       setStatus(statusEl, err.message || "The report could not be created.", "err");
     }
   });
-
-  reveal(root);
 }

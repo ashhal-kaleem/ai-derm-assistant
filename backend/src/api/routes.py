@@ -44,6 +44,7 @@ from src.domain.models import (
     categorize_uncertainty,
     map_risk_tier,
     CLASS_NAMES,
+    normalize_anatomical_site,
 )
 from src.services.geolocation_service import ClinicSearchError, GeolocationService
 from src.services.groq_service import GroqService
@@ -76,9 +77,11 @@ def build_patient_metadata(
         if norm_sex in ALLOWED_SEXES:
             meta["sex"] = norm_sex
     if anatomical_site:
-        clean_site = anatomical_site.strip()
+        # Only a site the model actually knows is accepted. This field reaches the
+        # Groq prompt, so free text must not get through.
+        clean_site = normalize_anatomical_site(anatomical_site)
         if clean_site:
-            meta["anatomical_site"] = clean_site[:64]
+            meta["anatomical_site"] = clean_site
     if history_of_melanoma is not None:
         meta["history_of_melanoma"] = bool(history_of_melanoma)
     return meta
@@ -246,6 +249,9 @@ async def predict_lesion(
                     groq_service.generate_clinical_summary,
                     prediction,
                     patient_metadata=patient_meta if patient_meta else None,
+                    # The badge the patient sees, not the class-level risk.
+                    triage_zone=v2_risk_level,
+                    triage_label=v2_risk_label,
                 )
                 prediction.clinical_summary = clinical_summary
             except Exception:

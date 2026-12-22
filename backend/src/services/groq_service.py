@@ -1,4 +1,14 @@
-"""Groq Clinical Advisory Service with Static Fallback."""
+"""Groq Clinical Advisory Service with Static Fallback.
+
+The model assigns a class-level risk (BENIGN / POTENTIALLY_MALIGNANT /
+MALIGNANT), but the tier the patient actually sees is the routing zone
+(green / yellow / red), which also folds in confidence and abstention. Those
+can disagree: a benign class at moderate confidence routes yellow. The note
+must never read calmer than the badge, so the effective triage tier is passed
+in explicitly and every generated note is checked against it before it is
+returned. A note that fails the check is discarded and the static summary is
+used instead.
+"""
 
 import logging
 import os
@@ -13,9 +23,122 @@ try:
 except ImportError:
     Groq = None
 
+# Absolutes that read as reassurance. They are never acceptable in a triage
+# note: the model is not a diagnosis and nothing here may promise safety.
+BANNED_ABSOLUTES = (
+    "harmless",
+    "no danger",
+    "not dangerous",
+    "nothing to worry",
+    "no need to worry",
+    "no immediate danger",
+    "completely safe",
+    "totally safe",
+    "you are safe",
+    "definitely benign",
+    "definitely not cancer",
+    "cannot be cancer",
+)
+
+# A yellow or red tier must leave the patient with something to do.
+FOLLOW_UP_CUES = (
+    "dermatologist",
+    "doctor",
+    "physician",
+    "clinician",
+    "specialist",
+    "appointment",
+    "biopsy",
+    "evaluation",
+    "check",
+    "monitor",
+    "watch",
+    "follow up",
+    "follow-up",
+)
+
+# A red tier must carry urgency, not just a follow-up.
+URGENCY_CUES = (
+    "urgent",
+    "as soon as possible",
+    "right away",
+    "promptly",
+    "immediately",
+    "soon",
+)
+
+MARKDOWN_MARKERS = ("*", "#", "|", "```")
+MAX_CHARS = 600
+MAX_WORDS = 90
+MIN_CHARS = 40
+
+
+ZONE_FOR_RISK = {
+    "MALIGNANT": ("red", "See doctor urgently"),
+    "POTENTIALLY_MALIGNANT": ("yellow", "Monitor"),
+    "BENIGN": ("green", "Benign"),
+}
+
+ZONE_DEFAULT_LABEL = {
+    "green": "Benign",
+    "yellow": "Monitor",
+    "red": "See doctor urgently",
+}
+
+
+def resolve_triage(
+    prediction: PredictionResult,
+    triage_zone: Optional[str],
+    triage_label: Optional[str],
+) -> tuple[str, str]:
+    """Return the tier to show. Caller-supplied wins; otherwise derive from class risk.
+
+    PredictionResult defaults routing_zone to "yellow", so falling back to it
+    would label a melanoma as Monitor. The class-level risk is the safe default.
+    """
+    if triage_zone:
+        zone = triage_zone.strip().lower()
+        return zone, triage_label or ZONE_DEFAULT_LABEL.get(zone, "Monitor")
+    risk_value = getattr(prediction.risk_level, "value", str(prediction.risk_level))
+    zone, label = ZONE_FOR_RISK.get(risk_value.upper(), ("yellow", "Monitor"))
+    return zone, label
+
+
+def validate_summary(text: str, triage_zone: Optional[str] = None) -> bool:
+    """True when a generated note is safe to show next to the assigned tier."""
+    if not text:
+        return False
+    body = text.strip()
+    if len(body) < MIN_CHARS or len(body) > MAX_CHARS:
+        return False
+    if len(body.split()) > MAX_WORDS:
+        return False
+    if any(marker in body for marker in MARKDOWN_MARKERS):
+        return False
+    for line in body.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(("- ", "• ", "* ")):
+            return False
+        # Numbered list items, e.g. "1. ..."
+        if stripped[:3].rstrip(".").isdigit() and stripped[1:3] in (". ", ") "):
+            return False
+
+    lowered = body.lower()
+    if any(phrase in lowered for phrase in BANNED_ABSOLUTES):
+        return False
+
+    zone = (triage_zone or "").lower()
+    if zone in ("yellow", "red"):
+        if not any(cue in lowered for cue in FOLLOW_UP_CUES):
+            return False
+    if zone == "red":
+        if not any(cue in lowered for cue in URGENCY_CUES):
+            return False
+    return True
+
 
 class GroqService:
-    """Provides patient-friendly clinical educational summaries using Groq (Llama 3.3 70B)."""
+    """Provides patient-friendly clinical educational summaries using Groq."""
 
     def __init__(
         self,
@@ -43,12 +166,16 @@ class GroqService:
         self,
         prediction: PredictionResult,
         patient_metadata: Optional[Dict[str, Any]] = None,
+        triage_zone: Optional[str] = None,
+        triage_label: Optional[str] = None,
     ) -> str:
-        """Generate patient educational narrative, incorporating optional patient context if present."""
+        """Generate a patient educational narrative that matches the displayed triage tier."""
         card = get_knowledge_card(prediction.top_class)
 
         if not self.client:
-            return self._build_static_summary(prediction, card, patient_metadata)
+            return self._build_static_summary(
+                prediction, card, patient_metadata, triage_zone, triage_label
+            )
 
         system_instruction = (
             "You write short, plain-language educational notes about an AI skin-lesion triage result for a patient. "
@@ -57,9 +184,10 @@ class GroqService:
             "1. Strictly 2 to 3 sentences total (under 75 words). "
             "2. NEVER use markdown tables, bullet points, headers, asterisks, or pipe characters. "
             "3. No conversational preamble. "
-            "4. Cover: 1) What the suggested lesion type is in plain terms, 2) What its risk tier means, and 3) The recommended next step. "
-            "5. Strictly respect the model's classification and risk tier; do not alter, upgrade or downgrade the risk assessment. "
-            "6. Never claim certainty and never tell the patient a doctor visit is unnecessary; always say a dermatologist should confirm."
+            "4. Cover: 1) What the suggested lesion type is in plain terms, 2) What the displayed triage tier means, and 3) The recommended next step. "
+            "5. The triage tier given to you is authoritative. Never upgrade or downgrade it, and never describe a non-green tier as low risk. "
+            "6. Never claim certainty and never tell the patient a doctor visit is unnecessary; always say a dermatologist should confirm. "
+            "7. Never use the words harmless, safe, or no danger."
         )
 
         patient_section = ""
@@ -82,15 +210,18 @@ class GroqService:
                     + "\n\n"
                 )
 
+        effective_zone, effective_label = resolve_triage(prediction, triage_zone, triage_label)
+
         prompt = (
             f"Model Algorithmic Assessment:\n"
             f"- Clinical Classification: {prediction.top_name} ({prediction.top_class})\n"
-            f"- Risk Tier: {prediction.risk_level.value}\n"
+            f"- Displayed Triage Tier: {effective_zone} ({effective_label})\n"
+            f"- Class-Level Risk: {prediction.risk_level.value}\n"
             f"- Calibrated Confidence: {prediction.calibrated_confidence * 100:.1f}%\n"
             f"- Clinical Ground Truth: {card['description']}\n"
             f"- Recommended Action: {card['urgency']}\n\n"
             f"{patient_section}"
-            f"Write the concise 2-to-3 sentence clinical note."
+            f"Write the concise 2-to-3 sentence clinical note for the {effective_zone} tier."
         )
 
         # gpt-oss-20b has its own free-tier quota, so it backs up the main model.
@@ -110,25 +241,37 @@ class GroqService:
                     max_completion_tokens=400,
                 )
                 content = chat_completion.choices[0].message.content
-                if content:
+                if content and validate_summary(content, effective_zone):
                     return content.strip()
+                if content:
+                    logger.warning(
+                        f"Groq model {model_name} returned a note that failed triage validation "
+                        f"for zone {effective_zone}; discarding it"
+                    )
             except Exception as exc:
                 logger.warning(f"Groq model {model_name} failed: {type(exc).__name__}")
                 continue
-        return self._build_static_summary(prediction, card, patient_metadata)
+        return self._build_static_summary(
+            prediction, card, patient_metadata, effective_zone, effective_label
+        )
 
     def _build_static_summary(
         self,
         prediction: PredictionResult,
         card: dict,
         patient_metadata: Optional[Dict[str, Any]] = None,
+        triage_zone: Optional[str] = None,
+        triage_label: Optional[str] = None,
     ) -> str:
         """Concise physician-grade fallback narrative built from static clinical knowledge cards."""
         site_str = ""
         if patient_metadata and patient_metadata.get("anatomical_site"):
             site_str = f" on the {patient_metadata['anatomical_site']}"
+        zone, label = resolve_triage(prediction, triage_zone, triage_label)
         return (
-            f"Clinical impression is consistent with {card['common_name']}{site_str}. Classification triage: {prediction.risk_level.value} with {prediction.calibrated_confidence * 100:.1f}% confidence. "
+            f"Clinical impression is consistent with {card['common_name']}{site_str}. "
+            f"Triage tier: {zone} ({label}) at {prediction.calibrated_confidence * 100:.1f}% calibrated confidence, "
+            f"class-level risk {prediction.risk_level.value}. "
             f"{card['description'].split('.')[0]}. "
-            f"{card['urgency']}"
+            f"{card['urgency']} A dermatologist should confirm this result."
         )

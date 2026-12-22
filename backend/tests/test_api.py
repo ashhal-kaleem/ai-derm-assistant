@@ -102,3 +102,34 @@ def test_history_endpoint():
 
 def test_legacy_api_v1_routes_removed():
     assert client.post("/api/v1/predict").status_code == 404
+
+
+def test_predict_summary_never_reads_calmer_than_the_badge():
+    """End-to-end guard on the exact failure seen in production.
+
+    A benign class routed to yellow showed the badge "Monitor" while the note
+    said "harmless ... no immediate danger". Whichever path produces the note -
+    live model or static fallback - it has to agree with the tier in the same
+    response.
+    """
+    from src.services.groq_service import validate_summary
+
+    img = Image.new("RGB", (224, 224), color=(180, 100, 80))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG")
+    buf.seek(0)
+
+    files = {"file": ("test_lesion.jpg", buf, "image/jpeg")}
+    response = client.post("/predict?save_to_cloud=false", files=files)
+
+    assert response.status_code == 200
+    data = response.json()
+    zone = data["risk_level"]
+    note = data.get("llm_explanation") or ""
+
+    assert note, "the response must always carry a note, static or generated"
+    lowered = note.lower()
+    for phrase in ("harmless", "no danger", "no immediate danger", "you are safe"):
+        assert phrase not in lowered, f"reassuring absolute in a {zone} note: {phrase}"
+    assert zone in lowered, f"note does not name the displayed tier {zone}"
+    assert validate_summary(note, zone), f"note failed validation for tier {zone}: {note}"

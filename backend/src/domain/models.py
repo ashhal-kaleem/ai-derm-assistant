@@ -129,6 +129,40 @@ class ScanRecord:
     inference_ms: float = 0.0
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
+# Anatomical sites the model was trained to consume, copied from
+# checkpoints/v3/model_v3.json -> meta_schema.localizations. The site is
+# user-supplied and goes into the Groq prompt, so only these exact values are
+# accepted; anything else is dropped rather than truncated into the prompt.
+# tests/test_groq_safety.py asserts this set still matches the model config.
+ALLOWED_ANATOMICAL_SITES = frozenset(
+    {
+        "abdomen",
+        "acral",
+        "back",
+        "chest",
+        "ear",
+        "face",
+        "foot",
+        "genital",
+        "hand",
+        "lower extremity",
+        "neck",
+        "scalp",
+        "trunk",
+        "unknown",
+        "upper extremity",
+    }
+)
+
+
+def normalize_anatomical_site(value: Optional[str]) -> Optional[str]:
+    """Return the canonical site name, or None when it is not one the model knows."""
+    if not value:
+        return None
+    candidate = " ".join(value.strip().lower().split())
+    return candidate if candidate in ALLOWED_ANATOMICAL_SITES else None
+
+
 def map_risk_tier(class_code: str) -> tuple[str, str]:
     """Map 7 HAM10000 classes to PRD v2.0 color badge and human label."""
     code = class_code.lower().strip()

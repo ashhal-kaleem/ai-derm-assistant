@@ -3,7 +3,7 @@
 //
 // The repository carries no hostname, so the deployed site is the only place the
 // real backend URL exists. Nothing here needs a framework: this is a copy and a
-// string substitution.
+// single substitution on the assignment line in config.js.
 
 const fs = require("fs");
 const path = require("path");

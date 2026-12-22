@@ -51,6 +51,7 @@ export function render(root) {
   <button class="btn btn-quiet hidden" id="widen" type="button" style="margin-bottom:24px">Search a wider area</button>
   <p class="status hidden" id="clinic-status" role="status" aria-live="polite"></p>
   <div id="clinic-list"></div>
+  <p class="data-credit hidden" id="clinic-credit"></p>
 </div>
 <div class="map-wrap" data-reveal>
   <div id="clinic-map" class="map hidden" role="img" aria-label="Map of skin doctors near you">
@@ -70,6 +71,7 @@ export function render(root) {
   const pinsEl = root.querySelector("#map-pins");
   const mapPrompt = root.querySelector("#map-prompt");
   const sub = root.querySelector("#clinic-sub");
+  const credit = root.querySelector("#clinic-credit");
 
   let lastPosition = null;
   let radiusIndex = 0;
@@ -169,14 +171,44 @@ export function render(root) {
     }
   }
 
-  function renderRows(rows) {
+  // The ODbL licence requires the attribution to travel with the data, so it
+  // is printed under every result set, with the snapshot date when the answer
+  // came from the bundled file.
+  function showCredit(body) {
+    if (!credit) return;
+    const attribution = (body && body.attribution) || "© OpenStreetMap contributors, ODbL 1.0";
+    credit.textContent = "";
+    let suffix = "";
+    if (body && body.source === "bundled" && body.data_snapshot) {
+      suffix = " — data from " + body.data_snapshot;
+    } else if (body && body.source === "geoapify") {
+      suffix = " — live via ";
+    } else if (body && body.source === "overpass") {
+      suffix = " — live from OpenStreetMap";
+    }
+    credit.append(attribution + suffix);
+    if (body && body.source === "geoapify") {
+      // Geoapify's free plan requires a follow link near the data it served.
+      const link = document.createElement("a");
+      link.href = "https://www.geoapify.com/";
+      link.textContent = "Geoapify";
+      link.target = "_blank";
+      link.rel = "noopener";
+      credit.append(link);
+    }
+    credit.classList.remove("hidden");
+  }
+
+  function renderRows(rows, body) {
     list.innerHTML = "";
     if (!rows.length) {
       const km = RADIUS_STEPS[radiusIndex];
-      setStatus(statusEl, "No skin doctors found within " + km + " km. Try a wider area.", "err");
+      const fallback = "No skin doctors in our dataset for this area";
+      setStatus(statusEl, (body && body.message) || fallback, "err");
       widen.classList.toggle("hidden", radiusIndex >= RADIUS_STEPS.length - 1);
       return;
     }
+    showCredit(body);
     const dermCount = rows.filter((c) => c.is_dermatology).length;
     sub.textContent = dermCount
       ? "Dermatologists first (" + dermCount + " of " + rows.length + "), then other skin clinics."
@@ -252,7 +284,7 @@ export function render(root) {
         return;
       }
       const rows = (body && body.clinics) || [];
-      renderRows(rows);
+      renderRows(rows, body);
       drawMap({ lat, lon }, rows);
     } catch (err) {
       list.innerHTML = "";

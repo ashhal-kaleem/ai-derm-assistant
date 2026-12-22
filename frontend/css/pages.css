@@ -82,6 +82,7 @@
 /* The map is a live OpenStreetMap embed, so it needs no crop and no border.
    It keeps the 622px height the photograph used to have, so the column balance
    is unchanged, and the prompt sits centred in that space until it loads. */
+.data-credit{margin-top:16px;font-size:13px;color:var(--muted);line-height:1.4}
 .map-wrap{position:relative;min-height:622px;display:flex;align-items:center}
 .map{width:100%;height:622px;border:0;background:#e8e6e0;display:block}
 .map-prompt{margin:0;width:100%;padding:34px 28px;border:1px dashed #c9c6be;color:#6b6b66;font-size:15px;line-height:1.5;text-align:center}

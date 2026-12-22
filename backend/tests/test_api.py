@@ -35,6 +35,9 @@ def test_predict_endpoint_valid_image():
     assert data["heatmap_b64"].startswith("data:image/png;base64,")
     for legacy in ("top_class", "saliency_heatmap_base64", "calibrated_confidence"):
         assert legacy not in data
+    # The response must say which model served it, so compact mode can be told
+    # apart from the full ensemble without reading the deployment config.
+    assert isinstance(data.get("model_version"), str) and data["model_version"]
 
 
 def test_predict_endpoint_invalid_file_type():

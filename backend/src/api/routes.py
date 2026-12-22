@@ -19,7 +19,7 @@ from src.api.dependencies import (
     get_feedback_service,
     verify_admin_access,
 )
-from src.core.config import APP_VERSION, get_settings
+from src.core.config import APP_VERSION, get_settings, is_real_secret
 from src.core.rate_limit import enforce_rate_limit, enforce_standard_rate_limit, prediction_slot
 from src.core.security import validate_image_payload
 from src.api.schemas import (
@@ -128,7 +128,7 @@ def health_check():
     return HealthResponse(
         status="healthy" if onnx_loaded else "degraded",
         onnx_model_loaded=onnx_loaded,
-        groq_configured=bool(get_settings().GROQ_API_KEY),
+        groq_configured=is_real_secret(get_settings().GROQ_API_KEY),
         supabase_configured=supabase_ok,
         timestamp=datetime.now(timezone.utc).isoformat(),
     )
@@ -315,6 +315,11 @@ async def predict_lesion(
             "skin_fraction": quality.skin_fraction,
         },
         probabilities=probs_response,
+        model_version=(
+            inference_service.engine.model_version
+            if inference_service.engine is not None
+            else "unknown"
+        ),
     )
 
 

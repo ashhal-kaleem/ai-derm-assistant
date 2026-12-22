@@ -28,6 +28,11 @@ class PredictionResponse(BaseModel):
 
     probabilities: List[ClassProbabilityResponse] = Field(default_factory=list)
 
+    # Which model actually served this prediction. The engine already tracks it
+    # (e.g. "dermassist-v3-ensemble-compact-eva02_small"); without it in the
+    # response nobody can tell compact mode from the full ensemble.
+    model_version: str = "unknown"
+
 
 class ClinicalSummaryRequest(BaseModel):
     top_class: str

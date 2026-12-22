@@ -437,7 +437,7 @@ def get_lesion_timeline(
     return data
 
 
-@router.get("/clinics", response_model=ClinicSearchResponse, tags=["Geolocation"])
+@router.get("/clinics", response_model=ClinicSearchResponse, tags=["Geolocation"], dependencies=[Depends(enforce_standard_rate_limit)])
 def find_nearby_clinics(
     lat: float = Query(..., description="User latitude"),
     lon: float = Query(..., description="User longitude"),

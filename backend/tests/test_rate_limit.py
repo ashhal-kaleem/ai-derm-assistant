@@ -52,3 +52,35 @@ def test_rate_limiter_prunes_expired_keys():
         limiter._hits[f"old-{i}"].append(0.0)
     assert limiter.check("fresh-ip", 5) is None
     assert len(limiter._hits) < 100
+
+
+def test_clinics_endpoint_is_rate_limited():
+    """The clinic search calls a public Overpass API on our behalf.
+
+    Unthrottled, one client can exhaust the quota or get the server's IP
+    banned, which takes the feature down for everyone.
+    """
+    from fastapi.testclient import TestClient
+    from src.api.dependencies import get_geolocation_service
+    from src.api.main import app
+    import src.core.rate_limit as rl
+
+    class _StubGeo:
+        def search_clinics(self, lat: float, lon: float, radius_km: float):
+            return []
+
+    settings = get_settings()
+    original = settings.RATE_LIMIT_PER_MINUTE
+    # Standard limit is 3x the base, so a base of 1 allows three calls a minute.
+    settings.RATE_LIMIT_PER_MINUTE = 1
+    app.dependency_overrides[get_geolocation_service] = lambda: _StubGeo()
+    rl.rate_limiter.reset()
+    try:
+        client = TestClient(app)
+        codes = [client.get("/clinics?lat=19.07&lon=72.87").status_code for _ in range(4)]
+        assert codes[:3] == [200, 200, 200], codes
+        assert codes[3] == 429, codes
+    finally:
+        settings.RATE_LIMIT_PER_MINUTE = original
+        app.dependency_overrides.pop(get_geolocation_service, None)
+        rl.rate_limiter.reset()

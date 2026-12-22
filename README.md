@@ -191,9 +191,15 @@ The lookup is three tiers, and the response says which one answered (`source`):
 
 | Tier | Source | When |
 |---|---|---|
-| 1 | `bundled` | Any coordinate inside the snapshot's coverage. In-process, no network, no key. |
-| 2 | `geoapify` | Anywhere else, when `GEOAPIFY_API_KEY` is set. [Geoapify Places](https://apidocs.geoapify.com/docs/places/) (free plan: 3,000 credits a day, one credit per 20 places). |
-| 3 | `overpass` | Anywhere else, when Geoapify is unset or failing. Best effort, with the busy/broken distinction and timeouts in `backend/src/services/geolocation_service.py`. |
+| 1 | `geoapify` | Anywhere, India included, whenever `GEOAPIFY_API_KEY` is set and answers. [Geoapify Places](https://apidocs.geoapify.com/docs/places/) (free plan: 3,000 credits a day, one credit per 20 places). Its coverage beats raw OSM. |
+| 2 | `bundled` | When Geoapify is unset, fails, is over quota, or finds nothing and the point is inside the snapshot's coverage. In-process, no network, no key: the offline path that keeps a demo alive. |
+| 3 | `overpass` | Anywhere the snapshot does not cover, when Geoapify is unset or failing. Best effort, with the busy/broken distinction and timeouts in `backend/src/services/geolocation_service.py`. |
+
+An empty answer is widened before it is reported: the requested radius, then
+25 km, then 50 km, and the response carries the radius the results came from
+(`radius_km`). Only when all three are empty does the page say there are no
+skin doctors in the dataset for that area, and it keeps the widen control and
+the place search in view.
 
 A Geoapify failure falls through to Overpass; it never fails the request. With
 the key unset, tier 2 is inert and the service behaves exactly as tiers 1 + 3.

@@ -65,6 +65,11 @@ LIVE_ATTRIBUTION = "© OpenStreetMap contributors, ODbL 1.0"
 EMPTY_MESSAGE = "No skin doctors in our dataset for this area."
 
 
+# An empty answer at the requested radius is widened before we tell anybody
+# there is nothing: a town with no record at 10 km often has one at 25.
+WIDEN_STEPS = (25.0, 50.0)
+
+
 @dataclass
 class ClinicSearchResult:
     """Clinics plus where they came from."""
@@ -73,6 +78,7 @@ class ClinicSearchResult:
     source: str
     attribution: str
     snapshot: Optional[str] = None
+    radius_km: float = 0.0
 
 
 def calculate_haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -321,13 +327,27 @@ class GeolocationService:
 
     # ------------------------------------------------------------------ public
 
-    def search(self, lat: float, lon: float, radius_km: float = 10.0) -> ClinicSearchResult:
-        """Answer from the bundled snapshot when it covers the point, else live.
+    def _lookup(self, lat: float, lon: float, radius: float) -> ClinicSearchResult:
+        """One radius, tiers in order: Geoapify, the bundled snapshot, Overpass.
 
-        Only the live tier can raise ClinicSearchError; the bundled tier has no
-        upstream to fail.
+        Geoapify comes first wherever it is configured, India included: its
+        coverage is better than raw OSM, and the India snapshot is a ceiling of
+        a few thousand mapped facilities. The snapshot is the fallback that
+        answers without a key and without a network.
         """
-        radius = min(max(1.0, float(radius_km)), 50.0)
+        if geoapify_provider.is_configured():
+            try:
+                clinics = geoapify_provider.search(lat, lon, radius, MAX_RESULTS)
+                if clinics:
+                    return ClinicSearchResult(
+                        clinics=clinics,
+                        source=SOURCE_GEOAPIFY,
+                        attribution=geoapify_provider.ATTRIBUTION,
+                    )
+                logger.info("Geoapify found nothing at %s km; trying the bundled snapshot", radius)
+            except geoapify_provider.GeoapifyError as exc:
+                logger.warning("Geoapify unavailable (%s); falling back", exc)
+
         if clinic_dataset.covers(lat, lon):
             dataset = clinic_dataset.get_dataset()
             return ClinicSearchResult(
@@ -336,27 +356,32 @@ class GeolocationService:
                 attribution=dataset.attribution,
                 snapshot=dataset.snapshot,
             )
-        # Tier two: Geoapify, worldwide, only when a key is configured. It is
-        # inert without one, and any failure falls through to Overpass rather
-        # than failing the request.
-        if geoapify_provider.is_configured():
-            try:
-                return ClinicSearchResult(
-                    clinics=geoapify_provider.search(lat, lon, radius, MAX_RESULTS),
-                    source=SOURCE_GEOAPIFY,
-                    attribution=geoapify_provider.ATTRIBUTION,
-                    snapshot=None,
-                )
-            except geoapify_provider.GeoapifyError as exc:
-                logger.warning("Geoapify unavailable (%s); falling back to Overpass", exc)
 
-        # Tier three: Overpass, best effort.
+        # Last tier: Overpass, best effort. It can raise ClinicSearchError.
         return ClinicSearchResult(
             clinics=self.search_clinics(lat=lat, lon=lon, radius_km=radius),
             source=SOURCE_LIVE,
             attribution=LIVE_ATTRIBUTION,
-            snapshot=None,
         )
+
+    def search(self, lat: float, lon: float, radius_km: float = 10.0) -> ClinicSearchResult:
+        """Search the requested radius, then widen, and say which radius answered."""
+        requested = min(max(1.0, float(radius_km)), 50.0)
+        radii = [requested] + [step for step in WIDEN_STEPS if step > requested]
+        empty: Optional[ClinicSearchResult] = None
+        for radius in radii:
+            result = self._lookup(lat, lon, radius)
+            if result.clinics:
+                result.radius_km = radius
+                return result
+            if empty is None:
+                empty = result
+            if result.source == SOURCE_LIVE:
+                # A live answer is slow and expensive; do not multiply it.
+                empty.radius_km = radius
+                return empty
+        empty.radius_km = radii[-1]
+        return empty
 
     def search_clinics(self, lat: float, lon: float, radius_km: float = 10.0) -> List[Dict[str, Any]]:
         """Live Overpass search: up to MAX_RESULTS places, dermatology providers first.

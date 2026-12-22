@@ -490,6 +490,7 @@ def find_nearby_clinics(
         source=result.source,
         data_snapshot=result.snapshot,
         attribution=result.attribution,
+        radius_km=result.radius_km or radius_km,
     )
 
 

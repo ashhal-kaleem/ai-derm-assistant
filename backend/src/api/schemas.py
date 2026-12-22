@@ -142,6 +142,9 @@ class ClinicSearchResponse(BaseModel):
     # The snapshot date and the attribution the ODbL licence requires.
     data_snapshot: Optional[str] = None
     attribution: Optional[str] = None
+    # The radius the results actually came from: an empty answer at the
+    # requested radius is widened to 25 and then 50 km before giving up.
+    radius_km: Optional[float] = None
     # Why the search failed, when it did: "busy" is worth retrying, "broken" and
     # "unreachable" are not the caller's fault and need different wording.
     reason: Optional[str] = None

@@ -234,8 +234,10 @@ export function render(root) {
     list.innerHTML = "";
     if (!rows.length) {
       const km = RADIUS_STEPS[radiusIndex];
-      const fallback = "No skin doctors in our dataset for this area";
-      setStatus(statusEl, (body && body.message) || fallback, "err");
+      const fallback = "No skin doctors in our dataset for this area.";
+      const searched = body && typeof body.radius_km === "number" ? body.radius_km : km;
+      const message = (body && body.message) || fallback;
+      setStatus(statusEl, message + " Searched up to " + searched + " km.", "err");
       widen.classList.toggle("hidden", radiusIndex >= RADIUS_STEPS.length - 1);
       return;
     }
@@ -315,7 +317,15 @@ export function render(root) {
         return;
       }
       const rows = (body && body.clinics) || [];
+      // The API widens an empty radius before answering, so the results may come
+      // from further out than we asked. Say which radius they came from.
+      const effective = body && typeof body.radius_km === "number" ? body.radius_km : km;
+      const stepIndex = RADIUS_STEPS.indexOf(effective);
+      if (stepIndex >= 0) radiusIndex = stepIndex;
       renderRows(rows, body);
+      if (rows.length && effective > km) {
+        setStatus(statusEl, "Nothing within " + km + " km, so these are within " + effective + " km.", "ok");
+      }
       drawMap({ lat, lon }, rows);
     } catch (err) {
       list.innerHTML = "";

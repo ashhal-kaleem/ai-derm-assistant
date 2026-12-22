@@ -164,13 +164,33 @@ def test_configured_geoapify_answers_before_overpass(monkeypatch):
     assert [c["name"] for c in result.clinics] == ["Geo Clinic"]
 
 
-def test_india_still_never_reaches_geoapify(monkeypatch):
+def test_geoapify_is_primary_for_india_once_configured(monkeypatch):
+    """Geoapify's coverage beats the India snapshot, so it answers first there
+    too; the snapshot is the fallback."""
     monkeypatch.setattr(geoapify, "get_settings", lambda: _Settings())
+    monkeypatch.setattr(geoapify, "search", lambda lat, lon, radius, limit: [
+        {"name": "Geo Nagpur Skin", "lat": lat, "lon": lon, "distance_km": 0.3, "address": None,
+         "phone": None, "category": "Dermatology", "is_dermatology": True,
+         "directions_url": "https://www.google.com/maps/dir/?api=1&destination=21.1,79.0"},
+    ])
+    result = GeolocationService().search(21.1458, 79.0882, 10)
+    assert result.source == geo.SOURCE_GEOAPIFY
+    assert [c["name"] for c in result.clinics] == ["Geo Nagpur Skin"]
 
-    def geoapify_must_not_run(*args, **kwargs):
-        raise AssertionError("Geoapify must not be used for covered coordinates")
 
-    monkeypatch.setattr(geoapify, "search", geoapify_must_not_run)
+def test_bundled_snapshot_answers_india_when_no_key_is_set(monkeypatch):
+    class _Empty:
+        GEOAPIFY_API_KEY = None
+
+    monkeypatch.setattr(geoapify, "get_settings", lambda: _Empty())
+    result = GeolocationService().search(21.1458, 79.0882, 10)
+    assert result.source == geo.SOURCE_BUNDLED
+    assert result.clinics
+
+
+def test_geoapify_empty_for_india_falls_through_to_the_bundle(monkeypatch):
+    monkeypatch.setattr(geoapify, "get_settings", lambda: _Settings())
+    monkeypatch.setattr(geoapify, "search", lambda lat, lon, radius, limit: [])
     result = GeolocationService().search(21.1458, 79.0882, 10)
     assert result.source == geo.SOURCE_BUNDLED
     assert result.clinics

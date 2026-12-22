@@ -335,10 +335,40 @@ def test_radius_is_respected_and_bounded():
     svc = GeolocationService()
     near = svc.search(NAGPUR[0], NAGPUR[1], 1)
     wide = svc.search(NAGPUR[0], NAGPUR[1], 50)
-    assert all(c["distance_km"] <= 1.0 for c in near.clinics)
+    # A radius with nothing in it is widened, so the answer reports the radius
+    # it actually used and every distance fits inside it.
+    assert near.radius_km >= 1.0
+    assert all(c["distance_km"] <= near.radius_km for c in near.clinics)
+    assert wide.radius_km == 50.0
     assert all(c["distance_km"] <= 50.0 for c in wide.clinics)
-    assert len(wide.clinics) >= len(near.clinics)
     assert len(wide.clinics) <= geo.MAX_RESULTS
+
+
+def test_an_empty_radius_is_widened_before_giving_up():
+    """Kutch has nothing within 10 km and three clinics within 25: the answer
+    says which radius it came from instead of claiming there is nothing."""
+    result = GeolocationService().search(23.0, 70.0, 10)
+    assert result.clinics
+    assert result.radius_km == 25.0
+    assert all(c["distance_km"] <= 25.0 for c in result.clinics)
+
+
+def test_genuinely_empty_area_reports_the_widest_radius():
+    result = GeolocationService().search(26.0, 71.0, 10)
+    assert result.clinics == []
+    assert result.radius_km == 50.0
+
+
+def test_route_reports_the_radius_it_used():
+    from fastapi.testclient import TestClient
+    from src.api.main import app
+
+    with TestClient(app) as client:
+        response = client.get("/clinics?lat=23.0&lon=70.0")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["radius_km"] == 25.0
+    assert body["clinics"]
 
 
 def test_empty_bundled_answer_is_a_real_answer():
@@ -356,6 +386,7 @@ def test_empty_bundled_answer_is_a_real_answer():
     assert body["message"] == geo.EMPTY_MESSAGE
     assert body["source"] == geo.SOURCE_BUNDLED
     assert body["reason"] is None
+    assert body["radius_km"] == 50.0
 
 
 def test_route_carries_the_licence_fields():

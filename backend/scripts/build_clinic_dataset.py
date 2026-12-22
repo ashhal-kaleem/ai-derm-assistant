@@ -34,6 +34,19 @@ NAME_RE = re.compile(r"derma|skin|lazer|laser|cosmet|aesthet|esthe|tricolog", re
 # A name that only says "laser" is often an eye or LASIK centre, so those rows
 # are kept but ranked behind the ones whose tags or names really say skin.
 STRONG_NAME_RE = re.compile(r"derma|skin|cosmet|aesthet|esthe|tricolog", re.I)
+
+# The fill tier is for providers who plausibly treat skin, not for every
+# hospital near the visitor. An eye hospital or a nursing home is not a skin
+# clinic, and a long wrong list is worse than a short honest one.
+SKIN_SURGERY_RE = re.compile(r"plastic|cosmetic|cosmetolog|reconstructive|aesthet", re.I)
+GENERAL_PRACTICE_RE = re.compile(
+    r"general (practice|physician|medicine)|family (clinic|doctor|practice)|primary (care|health)", re.I
+)
+NOT_SKIN_RE = re.compile(
+    r"\beye\b|ophthalm|netra|dental|dentist|homeo|ayurved|unani|siddha|nursing home|physiotherap"
+    r"|veterinar|blood bank|laborator|pharmac|diagnostic|maternity|child",
+    re.I,
+)
 CLINIC_KINDS = {"clinic", "doctor", "doctors", "hospital", "centre", "health_post", "dentist"}
 
 
@@ -141,7 +154,14 @@ def main(path, boundary_path=None):
             strong = tagged or bool(STRONG_NAME_RE.search(name))
             derm.append([name, round(lat, 5), round(lon, 5), address(props) or None, kind, 0 if strong else 1])
         elif kind in {"clinic", "doctor", "doctors", "hospital"}:
-            general.append([name, round(lat, 5), round(lon, 5), kind])
+            if NOT_SKIN_RE.search(name) or NOT_SKIN_RE.search(speciality):
+                continue
+            if SKIN_SURGERY_RE.search(name) or SKIN_SURGERY_RE.search(speciality):
+                general.append([name, round(lat, 5), round(lon, 5), "Plastic surgery"])
+            elif kind in {"clinic", "doctor", "doctors"} and (
+                speciality == "general" or GENERAL_PRACTICE_RE.search(name)
+            ):
+                general.append([name, round(lat, 5), round(lon, 5), "General practice"])
 
     derm.sort(key=lambda row: (row[5], row[1], row[2]))
     general.sort(key=lambda row: (row[1], row[2]))

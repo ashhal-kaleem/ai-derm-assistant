@@ -178,11 +178,19 @@ class GeolocationService:
         )
 
     def _build_fill_query(self, lat: float, lon: float, radius_m: int) -> str:
-        """General clinics, used only to fill slots the dermatologists left empty."""
+        """Fill slots with providers who plausibly treat skin, never any hospital.
+
+        An eye hospital or a nursing home is not a skin clinic, so the fill tier
+        asks for plastic and cosmetic surgery, general practice and family
+        clinics by name, and the dermatology query already covers the rest.
+        """
         around = f"(around:{radius_m},{lat},{lon})"
+        skin = f'["name"~"plastic|cosmetic|cosmetolog|reconstructive|aesthet",i]'
+        practice = f'["name"~"general practice|general physician|family clinic|family doctor|primary care",i]'
         return (
             f"[out:json][timeout:{OVERPASS_SERVER_TIMEOUT}];\n(\n"
-            f'  nwr["amenity"~"^(clinic|doctors|hospital)$"]["name"]{around};\n'
+            f'  nwr["amenity"~"^(clinic|doctors)$"]{skin}{around};\n'
+            f'  nwr["amenity"~"^(clinic|doctors)$"]{practice}{around};\n'
             f");\n"
             f"out center tags {FILL_QUERY_LIMIT};\n"
         )

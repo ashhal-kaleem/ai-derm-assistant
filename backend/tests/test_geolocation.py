@@ -242,7 +242,11 @@ def test_queries_are_bounded_and_narrow():
     assert f"[timeout:{geo.OVERPASS_SERVER_TIMEOUT}]" in derm
     # Dermatology query must not pull every clinic in the city.
     assert 'nwr["amenity"~"^(clinic|doctors|hospital)$"]["name"]' not in derm
-    assert 'nwr["amenity"~"^(clinic|doctors|hospital)$"]["name"]' in fill
+    # The fill tier is not "any hospital": it asks for skin surgery and general
+    # practice by name, so an eye hospital or a nursing home cannot appear.
+    assert "hospital" not in fill
+    assert "plastic|cosmetic" in fill
+    assert "general practice" in fill
 
 
 # ---------------------------------------------------------------- bundled tier
@@ -271,7 +275,22 @@ def test_bundled_snapshot_is_odbl_and_dated():
     assert "ODbL" in dataset.attribution
     assert "OpenStreetMap" in dataset.attribution
     assert len(dataset.dermatology) > 1000
-    assert len(dataset.general) > 10000
+    assert len(dataset.general) > 500
+
+
+def test_fill_tier_holds_no_eye_or_dental_or_nursing_home():
+    """An eye hospital is not a skin doctor: the fill tier is skin surgery and
+    general practice only."""
+    import re
+
+    dataset = clinic_dataset.get_dataset()
+    categories = {row[3] for row in dataset.general}
+    assert categories <= {"Plastic surgery", "General practice"}
+    not_skin = re.compile(
+        r"\beye\b|ophthalm|netra|dental|dentist|homeo|ayurved|nursing home|physiotherap|maternity", re.I
+    )
+    offenders = [row[0] for row in dataset.general if not_skin.search(row[0])]
+    assert offenders == []
 
 
 @pytest.mark.parametrize("point", [NAGPUR, MUMBAI, PUNE, DELHI])

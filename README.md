@@ -166,13 +166,15 @@ searched in-process, so a demo never depends on a public API staying up.
 | Licence | Open Database License (ODbL 1.0), © OpenStreetMap contributors |
 | Snapshot | 2026-10-09 (export generated 2026-10-11) |
 | Records in the export | 139,664 health facilities |
-| Bundled after filtering | 1,268 dermatology-tier, 1,337 fill-tier (0.25 MB JSON, 0.07 MB gzipped) |
+| Bundled after filtering | 1,123 dermatology-tier, 1,337 fill-tier (0.24 MB JSON, 0.07 MB gzipped) |
 | File | `backend/data/india_health_facilities.json.gz`, loaded lazily on first request |
 
 The dermatology tier is `healthcare=dermatology`, then
 `healthcare:speciality` containing `dermatolog`, then names matching
 derma/skin/laser/cosmetic/aesthetic on clinics, doctors and hospitals. Names
-that only say "laser" are often eye centres, so they rank behind the rest.
+that only say "laser" are often eye centres, so they rank behind the rest, and
+a name that says laser or skin together with vision, eye, ophthalm or LASIK is
+dropped: it is an eye centre, and badging it "Dermatologist" would be wrong.
 
 The fill tier only holds providers who plausibly treat skin: plastic and
 cosmetic surgery, general practice, family clinics and primary care. Eye

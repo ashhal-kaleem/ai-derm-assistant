@@ -42,6 +42,9 @@ SKIN_SURGERY_RE = re.compile(r"plastic|cosmetic|cosmetolog|reconstructive|aesthe
 GENERAL_PRACTICE_RE = re.compile(
     r"general (practice|physician|medicine)|family (clinic|doctor|practice)|primary (care|health)", re.I
 )
+# "Laser Vision Centre" and "LASIK" are eye centres that happen to say laser;
+# a skin app must not badge them as dermatologists.
+EYE_LASER_RE = re.compile(r"vision|lasik|\beye\b|ophthalm|netra|sight", re.I)
 NOT_SKIN_RE = re.compile(
     r"\beye\b|ophthalm|netra|dental|dentist|homeo|ayurved|unani|siddha|nursing home|physiotherap"
     r"|veterinar|blood bank|laborator|pharmac|diagnostic|maternity|child",
@@ -150,6 +153,8 @@ def main(path, boundary_path=None):
             kind = amenity or healthcare or "health facility"
         tagged = healthcare == "dermatology" or "dermatolog" in speciality
         named = bool(NAME_RE.search(name)) and kind in {"clinic", "doctor", "doctors", "hospital"}
+        if named and not tagged and EYE_LASER_RE.search(name):
+            named = False  # an eye or laser-vision centre, not a skin practice
         if tagged or named:
             strong = tagged or bool(STRONG_NAME_RE.search(name))
             derm.append([name, round(lat, 5), round(lon, 5), address(props) or None, kind, 0 if strong else 1])

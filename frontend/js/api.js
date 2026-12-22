@@ -150,8 +150,20 @@ export async function clinics(lat, lon, radiusKm) {
   if (radiusKm) query += "&radius_km=" + encodeURIComponent(radiusKm);
   const response = await fetch(BASE + "/clinics" + query);
   if (!response.ok) {
-    const err = await readError(response);
-    throw friendlyError(response, err.message || "Could not find clinics near you.");
+    // A map outage comes back as 503 with the reason in the body. Read it, so the
+    // page can say "busy" or "broken" instead of a generic failure.
+    let body = null;
+    try {
+      body = await response.json();
+    } catch (err) {
+      body = null;
+    }
+    if (body && body.message) {
+      const error = new ApiError(body.message, response.status, body.reason || "");
+      error.reason = body.reason || "";
+      throw error;
+    }
+    throw friendlyError(response, "Could not find clinics near you.");
   }
   return response.json();
 }

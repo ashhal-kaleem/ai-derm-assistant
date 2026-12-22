@@ -5,40 +5,159 @@ import { setStatus } from "../ui.js";
 
 export const className = "clin-grid";
 
+// The API caps the radius at 50 km, so these are the steps we offer.
+const RADIUS_STEPS = [10, 25, 50];
+
+// Map geometry. Tiles come straight from OpenStreetMap, the same service the
+// page used before: no key, no third-party script, and every clinic gets a pin.
+const TILE_SIZE = 256;
+const TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+const MIN_ZOOM = 3;
+const MAX_ZOOM = 16;
+// Room left around the outermost pin so a marker is never clipped by the edge.
+const PIN_MARGIN = 88;
+
+function lonToWorldX(lon, zoom) {
+  return ((lon + 180) / 360) * Math.pow(2, zoom) * TILE_SIZE;
+}
+
+function latToWorldY(lat, zoom) {
+  const rad = (lat * Math.PI) / 180;
+  const merc = Math.log(Math.tan(Math.PI / 4 + rad / 2));
+  return ((1 - merc / Math.PI) / 2) * Math.pow(2, zoom) * TILE_SIZE;
+}
+
+function fitZoom(points, width, height) {
+  const lats = points.map((p) => p.lat);
+  const lons = points.map((p) => p.lon);
+  const minLat = Math.min(...lats);
+  const maxLat = Math.max(...lats);
+  const minLon = Math.min(...lons);
+  const maxLon = Math.max(...lons);
+  for (let zoom = MAX_ZOOM; zoom >= MIN_ZOOM; zoom -= 1) {
+    const spanX = Math.abs(lonToWorldX(maxLon, zoom) - lonToWorldX(minLon, zoom));
+    const spanY = Math.abs(latToWorldY(minLat, zoom) - latToWorldY(maxLat, zoom));
+    if (spanX <= width - PIN_MARGIN && spanY <= height - PIN_MARGIN) return zoom;
+  }
+  return MIN_ZOOM;
+}
+
 export function render(root) {
   root.innerHTML = `
 <div>
   <h1>Skin doctors<br>near you.</h1>
-  <p class="clin-sub">Showing dermatologists first.</p>
-  <button class="btn" id="use-location" type="button" style="margin-bottom:24px">Use my location</button>
+  <p class="clin-sub" id="clinic-sub">Dermatologists come first, then other skin clinics.</p>
+  <button class="btn" id="use-location" type="button" style="margin-bottom:12px">Use my location</button>
+  <button class="btn btn-quiet hidden" id="widen" type="button" style="margin-bottom:24px">Search a wider area</button>
   <p class="status hidden" id="clinic-status" role="status" aria-live="polite"></p>
   <div id="clinic-list"></div>
 </div>
 <div class="map-wrap" data-reveal>
-  <iframe id="map-frame" class="map hidden" title="Map of skin doctors near you" loading="lazy" referrerpolicy="no-referrer"></iframe>
+  <div id="clinic-map" class="map hidden" role="img" aria-label="Map of skin doctors near you">
+    <div class="map-tiles" id="map-tiles"></div>
+    <div class="map-pins" id="map-pins"></div>
+    <p class="map-credit">© OpenStreetMap contributors</p>
+  </div>
   <p class="map-prompt" id="map-prompt">Share your location and the map fills in with the doctors closest to you.</p>
 </div>`;
 
   const list = root.querySelector("#clinic-list");
   const button = root.querySelector("#use-location");
+  const widen = root.querySelector("#widen");
   const statusEl = root.querySelector("#clinic-status");
-  const mapFrame = root.querySelector("#map-frame");
+  const mapEl = root.querySelector("#clinic-map");
+  const tilesEl = root.querySelector("#map-tiles");
+  const pinsEl = root.querySelector("#map-pins");
   const mapPrompt = root.querySelector("#map-prompt");
+  const sub = root.querySelector("#clinic-sub");
 
-  // OpenStreetMap's own embed: no key, no tracking script, and it shows the
-  // visitor's actual area instead of a picture of one.
-  function showMap(lat, lon) {
-    const d = 0.02;
-    const bbox = [lon - d, lat - d, lon + d, lat + d].join(",");
-    mapFrame.src =
-      "https://www.openstreetmap.org/export/embed.html?bbox=" +
-      encodeURIComponent(bbox) +
-      "&layer=mapnik&marker=" +
-      encodeURIComponent(lat + "," + lon);
-    mapFrame.classList.remove("hidden");
+  let lastPosition = null;
+  let radiusIndex = 0;
+  let mapState = null;
+  let resizeTimer = 0;
+
+  function drawMap(origin, rows) {
+    // Unhide first: a display:none element measures zero, and the tiles would
+    // then cover only the fallback height inside a taller box.
+    mapEl.classList.remove("hidden");
+    const width = mapEl.clientWidth || 640;
+    const height = mapEl.clientHeight || 320;
+    mapState = { origin, rows, width };
+    const points = [{ lat: origin.lat, lon: origin.lon }].concat(
+      rows.map((c) => ({ lat: c.lat, lon: c.lon }))
+    );
+    const zoom = fitZoom(points, width, height);
+    // Centre on the middle of the result set, not on the visitor: centring on
+    // the visitor pushes the furthest clinics off the edge of a short map.
+    const lats = points.map((p) => p.lat);
+    const lons = points.map((p) => p.lon);
+    const centreLat = (Math.min(...lats) + Math.max(...lats)) / 2;
+    const centreLon = (Math.min(...lons) + Math.max(...lons)) / 2;
+    const centreX = lonToWorldX(centreLon, zoom);
+    const centreY = latToWorldY(centreLat, zoom);
+    const originX = centreX - width / 2;
+    const originY = centreY - height / 2;
+
+    const firstTileX = Math.floor(originX / TILE_SIZE);
+    const firstTileY = Math.floor(originY / TILE_SIZE);
+    const lastTileX = Math.floor((originX + width) / TILE_SIZE);
+    const lastTileY = Math.floor((originY + height) / TILE_SIZE);
+    const maxTile = Math.pow(2, zoom);
+
+    tilesEl.innerHTML = "";
+    for (let x = firstTileX; x <= lastTileX; x += 1) {
+      for (let y = firstTileY; y <= lastTileY; y += 1) {
+        if (y < 0 || y >= maxTile) continue;
+        const wrappedX = ((x % maxTile) + maxTile) % maxTile;
+        const img = document.createElement("img");
+        img.src = TILE_URL.replace("{z}", zoom).replace("{x}", wrappedX).replace("{y}", y);
+        img.alt = "";
+        img.loading = "lazy";
+        img.width = TILE_SIZE;
+        img.height = TILE_SIZE;
+        img.style.left = x * TILE_SIZE - originX + "px";
+        img.style.top = y * TILE_SIZE - originY + "px";
+        tilesEl.appendChild(img);
+      }
+    }
+
+    pinsEl.innerHTML = "";
+    const you = document.createElement("span");
+    you.className = "pin pin-you";
+    you.title = "You are here";
+    you.style.left = lonToWorldX(origin.lon, zoom) - originX + "px";
+    you.style.top = latToWorldY(origin.lat, zoom) - originY + "px";
+    pinsEl.appendChild(you);
+
+    rows.forEach((clinic, index) => {
+      const pin = document.createElement("span");
+      pin.className = "pin pin-clinic" + (clinic.is_dermatology ? " pin-derm" : "");
+      pin.textContent = String(index + 1);
+      pin.title = clinic.name || "Skin clinic";
+      pin.style.left = lonToWorldX(clinic.lon, zoom) - originX + "px";
+      pin.style.top = latToWorldY(clinic.lat, zoom) - originY + "px";
+      pinsEl.appendChild(pin);
+    });
+
     if (mapPrompt) mapPrompt.classList.add("hidden");
     reveal(root);
+
+    // Fonts and grid track sizing can settle after this first pass, which
+    // leaves bare background to the right of the tiles. Re-measure once and
+    // redraw if the box really changed.
+    requestAnimationFrame(() => {
+      if (!mapState || !document.body.contains(mapEl)) return;
+      const now = mapEl.clientWidth;
+      if (now && Math.abs(now - mapState.width) > 8) drawMap(mapState.origin, mapState.rows);
+    });
   }
+
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      if (mapState && document.body.contains(mapEl)) drawMap(mapState.origin, mapState.rows);
+    }, 150);
+  });
 
   function skeleton() {
     list.innerHTML = "";
@@ -53,10 +172,17 @@ export function render(root) {
   function renderRows(rows) {
     list.innerHTML = "";
     if (!rows.length) {
-      setStatus(statusEl, "No skin doctors found nearby. Try a wider area.", "err");
+      const km = RADIUS_STEPS[radiusIndex];
+      setStatus(statusEl, "No skin doctors found within " + km + " km. Try a wider area.", "err");
+      widen.classList.toggle("hidden", radiusIndex >= RADIUS_STEPS.length - 1);
       return;
     }
-    rows.forEach((clinic) => {
+    const dermCount = rows.filter((c) => c.is_dermatology).length;
+    sub.textContent = dermCount
+      ? "Dermatologists first (" + dermCount + " of " + rows.length + "), then other skin clinics."
+      : "Other skin clinics near you. No dermatologist was found in this radius.";
+
+    rows.forEach((clinic, index) => {
       const card = document.createElement("div");
       card.className = "clinic";
       card.setAttribute("data-reveal", "");
@@ -66,10 +192,11 @@ export function render(root) {
       name.textContent = clinic.name || "Skin clinic";
       body.appendChild(name);
 
-      if (clinic.specialty) {
+      const tagText = clinic.is_dermatology ? "Dermatologist" : clinic.category;
+      if (tagText) {
         const tag = document.createElement("span");
-        tag.className = "tag";
-        tag.textContent = clinic.specialty;
+        tag.className = clinic.is_dermatology ? "tag tag-derm" : "tag";
+        tag.textContent = tagText;
         body.appendChild(tag);
       }
 
@@ -100,11 +227,54 @@ export function render(root) {
         dir.textContent = "Directions →";
         card.appendChild(dir);
       }
+      card.dataset.pin = String(index + 1);
       list.appendChild(card);
     });
     setStatus(statusEl, "", "");
     reveal(root);
   }
+
+  async function search(lat, lon) {
+    const km = RADIUS_STEPS[radiusIndex];
+    setStatus(statusEl, "Finding skin doctors within " + km + " km…", "busy");
+    skeleton();
+    button.disabled = true;
+    widen.disabled = true;
+    try {
+      const body = await clinics(lat, lon, km);
+      if (body && body.status === "unavailable") {
+        list.innerHTML = "";
+        setStatus(
+          statusEl,
+          body.message || "The map data service is busy right now. Please try again in a minute.",
+          "err"
+        );
+        return;
+      }
+      const rows = (body && body.clinics) || [];
+      renderRows(rows);
+      drawMap({ lat, lon }, rows);
+    } catch (err) {
+      list.innerHTML = "";
+      setStatus(statusEl, err.message || "Could not find clinics near you.", "err");
+      // A busy or unreachable source is worth another try with a wider radius;
+      // a broken one is not something the visitor can fix.
+      widen.classList.toggle(
+        "hidden",
+        err.reason === "broken" || radiusIndex >= RADIUS_STEPS.length - 1
+      );
+    } finally {
+      button.disabled = false;
+      widen.disabled = false;
+    }
+  }
+
+  widen.addEventListener("click", () => {
+    if (!lastPosition || radiusIndex >= RADIUS_STEPS.length - 1) return;
+    radiusIndex += 1;
+    if (radiusIndex >= RADIUS_STEPS.length - 1) widen.classList.add("hidden");
+    search(lastPosition.lat, lastPosition.lon);
+  });
 
   button.addEventListener("click", () => {
     if (!navigator.geolocation) {
@@ -120,29 +290,10 @@ export function render(root) {
     button.disabled = true;
 
     navigator.geolocation.getCurrentPosition(
-      async (position) => {
+      (position) => {
         const { latitude, longitude } = position.coords;
-        showMap(latitude, longitude);
-        try {
-          const body = await clinics(latitude, longitude, 10);
-          // "unavailable" means the map service is down, not that there are no
-          // doctors here. Saying the wrong one sends a worried person away.
-          if (body && body.status === "unavailable") {
-            list.innerHTML = "";
-            setStatus(
-              statusEl,
-              body.message || "The map data service is busy right now. Please try again in a minute.",
-              "err"
-            );
-            return;
-          }
-          renderRows((body && body.clinics) || []);
-        } catch (err) {
-          list.innerHTML = "";
-          setStatus(statusEl, err.message || "Could not find clinics near you.", "err");
-        } finally {
-          button.disabled = false;
-        }
+        lastPosition = { lat: latitude, lon: longitude };
+        search(latitude, longitude);
       },
       () => {
         list.innerHTML = "";

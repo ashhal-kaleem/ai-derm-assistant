@@ -104,6 +104,8 @@
   .meaning{font-size:18px;padding-left:0}
   .cap{font-size:17px}
   .clin-grid h1{font-size:46px}
+  .clinic h3{font-size:21px}
+  .clinic .dir{font-size:16px;padding-top:2px}
   .about-hero h1{font-size:46px}
   .about-hero p{font-size:18px}
   .about-cols h2{font-size:24px}
@@ -111,3 +113,18 @@
   .result-btns{flex-wrap:wrap;gap:12px}
   .newscan{margin-left:0}
 }
+
+/* Map: OpenStreetMap tiles with one pin per clinic, no third-party script.
+   Numbered pins match the order of the list beside them. */
+.map{position:relative;overflow:hidden}
+.map-tiles,.map-pins{position:absolute;inset:0}
+.map-tiles{z-index:1}
+.map-tiles img{position:absolute;width:256px;height:256px;user-select:none;pointer-events:none}
+.map-pins{z-index:2;pointer-events:none}
+.pin{position:absolute;transform:translate(-50%,-50%);font:600 13px/1 ui-sans-serif,system-ui,sans-serif}
+.pin-you{width:14px;height:14px;border-radius:50%;background:#1d4ed8;border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.25)}
+.pin-clinic{width:24px;height:24px;border-radius:50%;background:#f2ede3;color:#0a0a0a;border:1.5px solid #0a0a0a;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.pin-derm{background:#0a0a0a;color:#f2ede3}
+.map-credit{position:absolute;right:6px;bottom:4px;margin:0;font-size:11px;color:#333;background:rgba(255,255,255,.82);padding:1px 5px;z-index:3}
+.tag-derm{background:#0a0a0a;color:var(--paper)}
+.btn-quiet{background:transparent;color:var(--ink);border-color:#bdb9ae;margin-left:8px}

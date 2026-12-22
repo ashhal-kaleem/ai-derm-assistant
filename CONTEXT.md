@@ -18,7 +18,7 @@
   | FastAPI REST API | `localhost:8000` | Ready | `curl -s http://localhost:8000/health` |
   | React frontend | `localhost:5173` | Ready | `cd frontend && npm run dev` |
   | Cloud DB/Auth/Storage | Supabase (PostgreSQL, `scans` bucket) | Remote Cloud | `GET /health` configured flags |
-- **Live Production URL:** Backend https://ai-derm-assistant-api.vercel.app (healthy, ONNX loaded at 2026-12-20 check, but `groq_configured=false`, `supabase_configured=false`); frontend https://ai-derm-assistant.vercel.app is behind Vercel deployment protection (no public demo yet).
+- **Live production:** the backend and frontend run on Vercel. Hostnames are kept out of this repository; take them from the Vercel project. `GET /health` on the backend is the source of truth for whether the ONNX ensemble loaded and whether Groq and Supabase are configured.
 - **Primary Specifications:**
   - Product Specs & PRD: [`docs/PRD.md`](docs/PRD.md)
   - Architecture & Blueprint: [`docs/architecture.md`](docs/architecture.md)
@@ -101,7 +101,7 @@ Every task follows a strict 4-step atomic verification cycle:
 - [x] **5.2 Calibration ECE Target Gate (< 5%)** → verify: `pytest tests/test_calibration.py`
 - [x] **5.3 Real Live Backend Verification Gate** → verified: `scratch/test_live_backend.py` with real lesion image (Exit Code 0)
 - [x] **5.4 Production API Root Manifest Gate** → verified: GET / manifest - [x] **5.4 Production Hardening Gate (SQLite WAL, EXIF, Groq Fallback)** → verified: `data/dermassist.db` - [x] **5.3 Real Live Backend Verification Gate** → verified: `scratch/test_live_backend.py` with real lesion image (Exit Code 0) live Groq LPU (Exit Code 0) 19 passing tests (Exit Code 0)
-- [x] **5.6 Live Production Deployment** → originally Render; now Vercel backend https://ai-derm-assistant-api.vercel.app/health (see Section 1 for current configured flags)
+- [x] **5.6 Live Production Deployment** → originally Render; now Vercel (see Section 1). Check `/health` on the deployment for current configured flags.
 
 
 ## 2026-11-14 Safety and Robustness Batch

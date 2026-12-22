@@ -147,11 +147,13 @@ and on pull requests.
 
 ## Deployment status
 
-Backend: https://ai-derm-assistant-api.vercel.app (`/health` reports live
-configuration). As of 2026-12-20 the backend is healthy with the ONNX model
-loaded, but Groq and Supabase are not configured in that deployment, and the
-frontend deployment is behind Vercel deployment protection, so there is no
-public demo link yet. This section will be updated when that changes.
+The backend runs on Vercel. `GET /health` on a deployment is the source of
+truth for that deployment: it reports whether the ONNX ensemble loaded, and
+whether Groq and Supabase are configured. Read it there rather than trusting a
+status written here, which goes stale as soon as an environment changes.
+
+The deployed hostnames are not listed in this repository on purpose; take them
+from the Vercel project.
 
 ## Limitations
 

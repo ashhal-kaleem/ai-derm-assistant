@@ -265,7 +265,11 @@ async def predict_lesion(
 
     # 4. Optional cloud persistence (re-encode sanitized RGB image to strip EXIF/GPS metadata)
     saved_record = None
-    if save_to_cloud and (current_user is not None or not history_service.client.is_connected):
+    # Persist whenever the caller asked for it. record_scan handles the
+    # not-configured case itself (it falls back to the in-process store), and
+    # the app is free to use with no login, so an anonymous request must save
+    # too. The old guard here only ever persisted for signed-in users.
+    if save_to_cloud:
         try:
             clean_buf = io.BytesIO()
             image.convert("RGB").save(clean_buf, format="JPEG", quality=90)

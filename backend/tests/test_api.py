@@ -40,6 +40,26 @@ def test_predict_endpoint_valid_image():
     assert isinstance(data.get("model_version"), str) and data["model_version"]
 
 
+def test_anonymous_predict_persists_scan():
+    """A free, no-login scan must still be recorded.
+
+    save_to_cloud defaults to true. Before this was fixed the route skipped
+    persistence for anonymous callers, so nothing was ever written.
+    """
+    img = Image.new("RGB", (224, 224), color=(180, 100, 80))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG")
+    buf.seek(0)
+
+    files = {"file": ("test_lesion.jpg", buf, "image/jpeg")}
+    response = client.post("/predict?generate_summary=false&save_to_cloud=true", files=files)
+
+    assert response.status_code == 200
+    # No auth header was sent. A saved record means record_scan ran, which is
+    # the whole point: anonymous scans must persist.
+    assert response.json().get("scan_id")
+
+
 def test_predict_endpoint_invalid_file_type():
     buf = io.BytesIO(b"Not an image")
     files = {"file": ("document.pdf", buf, "application/pdf")}

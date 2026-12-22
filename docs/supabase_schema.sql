@@ -44,21 +44,23 @@ DROP POLICY IF EXISTS "Allow public delete from scans" ON public.scans;
 
 -- 4. Storage Bucket Setup (Hardened to verified image formats & 15MB limit)
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-VALUES ('scans', 'scans', true, 15728640, ARRAY['image/jpeg', 'image/png', 'image/webp'])
+VALUES ('scans', 'scans', false, 15728640, ARRAY['image/jpeg', 'image/png', 'image/webp'])
 ON CONFLICT (id) DO UPDATE SET
+    public = false,
     file_size_limit = 15728640,
     allowed_mime_types = ARRAY['image/jpeg', 'image/png', 'image/webp'];
 
 DROP POLICY IF EXISTS "Allow public uploads to scans bucket" ON storage.objects;
-CREATE POLICY "Allow public uploads to scans bucket" ON storage.objects
-FOR INSERT WITH CHECK (
+DROP POLICY IF EXISTS "Allow service role uploads to scans bucket" ON storage.objects;
+CREATE POLICY "Allow service role uploads to scans bucket" ON storage.objects
+FOR INSERT TO service_role WITH CHECK (
     bucket_id = 'scans'
     AND (LOWER(storage.extension(name)) IN ('jpg', 'jpeg', 'png', 'webp'))
 );
 
 DROP POLICY IF EXISTS "Allow public view from scans bucket" ON storage.objects;
-CREATE POLICY "Allow public view from scans bucket" ON storage.objects
-FOR SELECT USING (bucket_id = 'scans');
+CREATE POLICY "Allow service role reads from scans bucket" ON storage.objects
+FOR SELECT TO service_role USING (bucket_id = 'scans');
 
 -- Disallow public deletion or mutation of diagnostic images
 DROP POLICY IF EXISTS "Allow public delete from scans bucket" ON storage.objects;

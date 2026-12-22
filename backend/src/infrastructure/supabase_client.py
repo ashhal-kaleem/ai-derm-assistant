@@ -105,8 +105,13 @@ class SupabaseCloudClient:
         content_type: str = "image/png",
         user_jwt: Optional[str] = None,
     ) -> Optional[str]:
-        """Upload image/heatmap bytes to Supabase Cloud Storage and return public URL.
-        Returns None if upload fails or credentials are not configured."""
+        """Upload image/heatmap bytes to Supabase Cloud Storage and return the object path.
+
+        The bucket is private, so a path is what gets stored; it is exchanged for
+        a short-lived signed URL at read time by resolve_media_url. Never call
+        get_public_url here: on a private bucket that URL returns 400.
+        Returns None if upload fails or credentials are not configured.
+        """
         db = self._write_client(user_jwt)
         if db is not None:
             try:
@@ -116,10 +121,68 @@ class SupabaseCloudClient:
                     file=file_bytes,
                     file_options={"content-type": content_type}
                 )
-                return db.storage.from_(bucket).get_public_url(unique_path)
+                return unique_path
             except Exception as e:
                 logger.error(f"Storage upload error: {e}")
         return None
+
+    @staticmethod
+    def object_path(value: Optional[str], bucket: str = "scans") -> Optional[str]:
+        """Return the storage object path for a stored value.
+
+        Accepts both shapes that exist in the scans table: the object path this
+        code writes now, and the legacy public URL written before the bucket was
+        made private. Anything else is not resolvable and returns None.
+        """
+        if not value:
+            return None
+        marker = f"/object/public/{bucket}/"
+        if marker in value:
+            return value.split(marker, 1)[1].split("?", 1)[0] or None
+        if value.startswith(("http://", "https://")):
+            return None
+        return value.lstrip("/") or None
+
+    def signed_url(
+        self,
+        path: Optional[str],
+        bucket: str = "scans",
+        expires_in: int = 3600,
+        user_jwt: Optional[str] = None,
+    ) -> Optional[str]:
+        """Exchange a private-bucket object path for a short-lived signed URL."""
+        if not path:
+            return None
+        db = self._write_client(user_jwt)
+        if db is None:
+            return None
+        try:
+            result = db.storage.from_(bucket).create_signed_url(path, expires_in)
+        except Exception as e:
+            logger.error(f"Storage signed URL error: {e}")
+            return None
+        if isinstance(result, dict):
+            return (
+                result.get("signedURL")
+                or result.get("signedUrl")
+                or result.get("signed_url")
+            )
+        return None
+
+    def resolve_media_url(
+        self,
+        value: Optional[str],
+        bucket: str = "scans",
+        expires_in: int = 3600,
+        user_jwt: Optional[str] = None,
+    ) -> Optional[str]:
+        """Turn a stored path (or legacy public URL) into a viewable signed URL."""
+        return self.signed_url(
+            self.object_path(value, bucket),
+            bucket=bucket,
+            expires_in=expires_in,
+            user_jwt=user_jwt,
+        )
 
     def insert_scan(self, scan_data: Dict[str, Any], user_jwt: Optional[str] = None) -> Dict[str, Any]:
         """Persist diagnostic scan record to Supabase 'scans' table."""

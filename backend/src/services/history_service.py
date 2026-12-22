@@ -53,7 +53,9 @@ class HistoryService:
             inference_ms=prediction.inference_ms,
         )
 
-        # 1. Upload original lesion image to Supabase Storage
+        # 1. Upload original lesion image to Supabase Storage. The bucket is
+        # private, so upload_media returns an object path, not a URL; it is kept
+        # in the image_url column and signed at read time.
         image_url = self.client.upload_media(
             file_bytes=image_bytes,
             file_name=f"{record.id}_lesion.jpg",
@@ -113,8 +115,10 @@ class HistoryService:
             records.append(
                 ScanRecord(
                     id=r.get("id", ""),
-                    image_url=r.get("image_url", ""),
-                    heatmap_url=r.get("heatmap_url"),
+                    # image_url/heatmap_url hold object paths now; the bucket is
+                    # private, so each read mints a short-lived signed URL.
+                    image_url=self.client.resolve_media_url(r.get("image_url"), user_jwt=user_jwt) or "",
+                    heatmap_url=self.client.resolve_media_url(r.get("heatmap_url"), user_jwt=user_jwt),
                     predicted_class=r.get("predicted_class", ""),
                     raw_confidence=float(r.get("raw_confidence", 0.0)),
                     calibrated_confidence=float(r.get("calibrated_confidence", 0.0)),

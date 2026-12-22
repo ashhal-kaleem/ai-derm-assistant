@@ -56,21 +56,24 @@ REVOKE TRUNCATE, DELETE, UPDATE ON public.lesion_visits FROM anon;
 
 -- 5. Harden storage.objects bucket permissions
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-VALUES ('scans', 'scans', true, 15728640, ARRAY['image/jpeg', 'image/png', 'image/webp'])
+-- public = false: a public bucket serves any object to anyone holding the URL.
+-- See docs/migrations/002_private_scans_bucket.sql for the full rationale.
+VALUES ('scans', 'scans', false, 15728640, ARRAY['image/jpeg', 'image/png', 'image/webp'])
 ON CONFLICT (id) DO UPDATE SET
+    public = false,
     file_size_limit = 15728640,
     allowed_mime_types = ARRAY['image/jpeg', 'image/png', 'image/webp'];
 
 DROP POLICY IF EXISTS "Allow public uploads to scans bucket" ON storage.objects;
 CREATE POLICY "Allow public uploads to scans bucket" ON storage.objects
-    FOR INSERT TO anon, authenticated WITH CHECK (
+    FOR INSERT TO service_role WITH CHECK (
         bucket_id = 'scans'
         AND (LOWER(storage.extension(name)) IN ('jpg', 'jpeg', 'png', 'webp'))
     );
 
 DROP POLICY IF EXISTS "Allow public view from scans bucket" ON storage.objects;
 CREATE POLICY "Allow public view from scans bucket" ON storage.objects
-    FOR SELECT TO anon, authenticated USING (bucket_id = 'scans');
+    FOR SELECT TO service_role USING (bucket_id = 'scans');
 
 DROP POLICY IF EXISTS "Allow public update to scans bucket" ON storage.objects;
 DROP POLICY IF EXISTS "Allow public delete from scans bucket" ON storage.objects;

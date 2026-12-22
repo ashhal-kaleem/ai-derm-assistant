@@ -1,21 +1,53 @@
-"""Geolocation service: nearby dermatologists and medical centres from OpenStreetMap Overpass."""
+"""Geolocation service: nearby dermatologists and medical centres from OpenStreetMap Overpass.
+
+Overpass is a free, public service and it fails in ways that look alike from the
+outside: an instance at capacity answers 502, one with a broken database answers
+200 with an HTML error page, and one that is simply gone times out. This module
+keeps those apart, because the user-facing message and whether a retry is worth
+it depend on which one happened.
+
+The query is deliberately cheap: dermatology providers are fetched first with a
+bounded result set, and general clinics only fill the remaining slots when there
+are not enough dermatologists nearby.
+"""
 
 import json
 import logging
 import math
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 logger = logging.getLogger("dermassist.geolocation")
 
 MAX_RESULTS = 12
-MIRROR_TIMEOUT_SECONDS = 10.0  # per mirror; worst case ~30 s over 3 mirrors
-CACHE_TTL_SECONDS = 600.0  # identical searches (~100 m grid) reuse the result
+DERM_QUERY_LIMIT = 40  # bounded: a dense city must not return thousands of elements
+FILL_QUERY_LIMIT = 30
+OVERPASS_SERVER_TIMEOUT = 8  # sent inside the query as [timeout:]
+MIRROR_TIMEOUT_SECONDS = 8.0  # per HTTP attempt
+SEARCH_DEADLINE_SECONDS = 20.0  # whole search, retries included
+PRIMARY_ATTEMPTS = 2  # the primary gets one retry with backoff
+RETRY_BACKOFF_SECONDS = 1.2
+CACHE_TTL_SECONDS = 3600.0
 CACHE_MAX_ENTRIES = 256
 DERM_KEYWORDS = ("derma", "skin", "cutaneous", "laser", "aesthetic", "cosmetic")
+
+# Why a search failed. "busy" is worth retrying, "broken" is a server-side fault,
+# "unreachable" is a network problem. The first one seen wins in that order.
+REASON_BUSY = "busy"
+REASON_BROKEN = "broken"
+REASON_UNREACHABLE = "unreachable"
+
+USER_MESSAGES = {
+    REASON_BUSY: "The map data service is busy right now. Please try again in a minute.",
+    REASON_BROKEN: "The map data service is not responding correctly right now. Please try again later.",
+    REASON_UNREACHABLE: "The map data service could not be reached. Check your connection and try again.",
+}
+
+_BUSY_STATUS_CODES = (429, 500, 502, 503, 504)
 
 
 def calculate_haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -52,13 +84,48 @@ def format_address(tags: Dict[str, str]) -> str:
 
 
 class ClinicSearchError(RuntimeError):
-    """Raised when every Overpass mirror failed."""
+    """Raised when every Overpass mirror failed.
+
+    `reason` is one of busy / broken / unreachable, and drives both the message
+    the patient sees and whether the caller should offer a retry.
+    """
+
+    def __init__(self, message: str, reason: str = REASON_UNREACHABLE) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+    @property
+    def user_message(self) -> str:
+        return USER_MESSAGES.get(self.reason, USER_MESSAGES[REASON_UNREACHABLE])
+
+
+class _MirrorFailure(Exception):
+    """One failed attempt against one mirror, with its failure mode."""
+
+    def __init__(self, reason: str, detail: str) -> None:
+        super().__init__(detail)
+        self.reason = reason
+        self.detail = detail
+
+
+def _worst_reason(failures: List[_MirrorFailure]) -> str:
+    """The most actionable reason across all attempts.
+
+    A busy instance means "try again shortly", which is the message worth
+    showing even when a broken mirror also failed: it does not send someone
+    looking for a problem on their side.
+    """
+    reasons = {f.reason for f in failures}
+    for reason in (REASON_BUSY, REASON_BROKEN, REASON_UNREACHABLE):
+        if reason in reasons:
+            return reason
+    return REASON_UNREACHABLE
 
 
 class GeolocationService:
     """Fetches dermatologists first, then other clinics and hospitals, nearest first."""
 
-    CACHE_TTL_SECONDS = 3600.0  # 1 hour cache lifetime for spatial queries
+    CACHE_TTL_SECONDS = CACHE_TTL_SECONDS
 
     OVERPASS_URLS = (
         "https://overpass-api.de/api/interpreter",
@@ -70,64 +137,122 @@ class GeolocationService:
         self._cache: Dict[Tuple[float, float, int], Tuple[float, List[Dict[str, Any]]]] = {}
         self._cache_lock = threading.Lock()
 
-    def _build_query(self, lat: float, lon: float, radius_m: int) -> str:
-        around = f"(around:{radius_m},{lat},{lon})"
-        return f"""
-[out:json][timeout:10];
-(
-  nwr["healthcare"="dermatology"]{around};
-  nwr["healthcare:speciality"~"dermatolog",i]{around};
-  nwr["name"~"derma|skin",i]["amenity"~"clinic|doctors|hospital"]{around};
-  nwr["name"~"derma|skin",i]["healthcare"]{around};
-  nwr["amenity"~"^(clinic|doctors|hospital)$"]["name"]{around};
-);
-out center tags;
-"""
+    # ------------------------------------------------------------------ queries
 
-    def _query(self, query: str) -> Dict[str, Any]:
+    def _build_dermatology_query(self, lat: float, lon: float, radius_m: int) -> str:
+        """Dermatology providers only: small enough for a busy public instance."""
+        around = f"(around:{radius_m},{lat},{lon})"
+        return (
+            f"[out:json][timeout:{OVERPASS_SERVER_TIMEOUT}];\n(\n"
+            f'  nwr["healthcare"="dermatology"]{around};\n'
+            f'  nwr["healthcare:speciality"~"dermatolog",i]{around};\n'
+            f'  nwr["name"~"derma|skin",i]["amenity"~"clinic|doctors|hospital"]{around};\n'
+            f'  nwr["name"~"derma|skin",i]["healthcare"]{around};\n'
+            f");\n"
+            f"out center tags {DERM_QUERY_LIMIT};\n"
+        )
+
+    def _build_fill_query(self, lat: float, lon: float, radius_m: int) -> str:
+        """General clinics, used only to fill slots the dermatologists left empty."""
+        around = f"(around:{radius_m},{lat},{lon})"
+        return (
+            f"[out:json][timeout:{OVERPASS_SERVER_TIMEOUT}];\n(\n"
+            f'  nwr["amenity"~"^(clinic|doctors|hospital)$"]["name"]{around};\n'
+            f");\n"
+            f"out center tags {FILL_QUERY_LIMIT};\n"
+        )
+
+    def _post(self, url: str, query: str, timeout: float) -> Dict[str, Any]:
+        """One request to one mirror. Raises _MirrorFailure with a typed reason."""
         headers = {
             "User-Agent": "DermAssistAI/2.0 (open-source skin lesion triage tool)",
             "Content-Type": "application/x-www-form-urlencoded",
         }
         data = urllib.parse.urlencode({"data": query}).encode("utf-8")
-        last_exc: Exception = ClinicSearchError("no mirrors configured")
-        for url in self.OVERPASS_URLS:
+        try:
+            request = urllib.request.Request(url, data=data, headers=headers)
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                status = response.status
+                raw = response.read()
+        except urllib.error.HTTPError as exc:
+            body = b""
             try:
-                req = urllib.request.Request(url, data=data, headers=headers)
-                with urllib.request.urlopen(req, timeout=MIRROR_TIMEOUT_SECONDS) as response:
-                    return json.loads(response.read().decode("utf-8"))
-            except Exception as exc:  # try the next mirror
-                logger.warning(f"Overpass mirror {url} failed: {exc}")
-                last_exc = exc
-        raise ClinicSearchError(str(last_exc))
+                body = exc.read()[:200]
+            except Exception:  # pragma: no cover - body already consumed
+                pass
+            reason = REASON_BUSY if exc.code in _BUSY_STATUS_CODES else REASON_BROKEN
+            raise _MirrorFailure(reason, f"HTTP {exc.code}: {body!r}")
+        except Exception as exc:  # timeouts, DNS, TLS, connection resets
+            raise _MirrorFailure(REASON_UNREACHABLE, f"{type(exc).__name__}: {exc}")
 
-    def search_clinics(self, lat: float, lon: float, radius_km: float = 10.0) -> List[Dict[str, Any]]:
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            # Overpass answers 200 with an HTML error page when its own database is
+            # missing, so a non-JSON body is a broken mirror, never a busy one.
+            snippet = raw[:120].decode("utf-8", "replace").replace("\n", " ")
+            raise _MirrorFailure(REASON_BROKEN, f"HTTP {status} with a non-JSON body: {snippet!r}")
+
+        if not isinstance(payload, dict) or "elements" not in payload:
+            raise _MirrorFailure(REASON_BROKEN, f"unexpected JSON shape: {str(payload)[:120]}")
+
+        remark = payload.get("remark")
+        if remark:
+            # Overpass reports runtime errors inside a 200 response like this.
+            raise _MirrorFailure(REASON_BROKEN, f"overpass remark: {str(remark)[:160]}")
+
+        return payload
+
+    def _query(self, query: str) -> Dict[str, Any]:
+        """Run one query across the mirrors, retrying the primary with backoff.
+
+        Raises ClinicSearchError carrying the most actionable failure reason when
+        every attempt fails.
         """
-        Return up to MAX_RESULTS places: dermatology providers first, each group nearest first.
-        Raises ClinicSearchError when the map data source can't be reached.
-        Uses in-memory cache keyed by rounded coordinates (precision ~1.1km) with 1h TTL.
-        """
-        cache_key = (round(float(lat), 2), round(float(lon), 2), round(float(radius_km), 1))
-        now = time.time()
-        with self._cache_lock:
-            if cache_key in self._cache:
-                timestamp, cached_results = self._cache[cache_key]
-                if now - timestamp < self.CACHE_TTL_SECONDS:
-                    return cached_results
+        deadline = time.monotonic() + SEARCH_DEADLINE_SECONDS
+        failures: List[_MirrorFailure] = []
+        for url in self.OVERPASS_URLS:
+            attempts = PRIMARY_ATTEMPTS if url == self.OVERPASS_URLS[0] else 1
+            for attempt in range(1, attempts + 1):
+                remaining = deadline - time.monotonic()
+                if remaining <= 1.0:
+                    failures.append(_MirrorFailure(REASON_UNREACHABLE, "search deadline reached"))
+                    logger.warning("Overpass search deadline reached before trying %s", url)
+                    break
+                timeout = min(MIRROR_TIMEOUT_SECONDS, remaining)
+                try:
+                    return self._post(url, query, timeout)
+                except _MirrorFailure as failure:
+                    failures.append(failure)
+                    logger.warning(
+                        "Overpass %s attempt %d/%d failed (%s): %s",
+                        url, attempt, attempts, failure.reason, failure.detail,
+                    )
+                    if attempt < attempts:
+                        pause = min(
+                            RETRY_BACKOFF_SECONDS * (2 ** (attempt - 1)),
+                            max(0.0, deadline - time.monotonic() - 1.0),
+                        )
+                        if pause > 0:
+                            time.sleep(pause)
+            # A mirror that is broken or unreachable is not worth another pass.
+        reason = _worst_reason(failures)
+        summary = "; ".join(f"{f.reason}: {f.detail}" for f in failures[-3:]) or "no mirrors configured"
+        raise ClinicSearchError(f"all Overpass mirrors failed ({reason}): {summary}", reason)
 
-        radius_m = int(min(max(1.0, float(radius_km)), 50.0) * 1000)
-        cache_key = (round(float(lat), 3), round(float(lon), 3), radius_m)
-        now = time.monotonic()
-        with self._cache_lock:
-            hit = self._cache.get(cache_key)
-            if hit and now - hit[0] < CACHE_TTL_SECONDS:
-                return [dict(p) for p in hit[1]]
+    # ------------------------------------------------------------------ mapping
 
-        result = self._query(self._build_query(lat, lon, radius_m))
-
-        seen: set = set()
+    def _collect(
+        self,
+        payload: Dict[str, Any],
+        lat: float,
+        lon: float,
+        seen: Optional[Set[Tuple[str, float, float]]] = None,
+    ) -> List[Tuple[bool, float, Dict[str, Any]]]:
+        """Turn an Overpass payload into (is_dermatology, distance, place) tuples."""
+        seen = seen if seen is not None else set()
         places: List[Tuple[bool, float, Dict[str, Any]]] = []
-        for item in result.get("elements", []):
+        for item in payload.get("elements", []):
             centre = item.get("center") or item
             c_lat, c_lon = centre.get("lat"), centre.get("lon")
             if c_lat is None or c_lon is None:
@@ -143,7 +268,11 @@ out center tags;
 
             derm = is_dermatology(tags)
             dist = calculate_haversine_distance(lat, lon, float(c_lat), float(c_lon))
-            kind = "Dermatology" if derm else tags.get("amenity", tags.get("healthcare", "clinic")).replace("_", " ").title()
+            kind = (
+                "Dermatology"
+                if derm
+                else tags.get("amenity", tags.get("healthcare", "clinic")).replace("_", " ").title()
+            )
             places.append((derm, dist, {
                 "name": name,
                 "lat": float(c_lat),
@@ -155,6 +284,34 @@ out center tags;
                 "is_dermatology": derm,
                 "directions_url": f"https://www.google.com/maps/dir/?api=1&destination={c_lat},{c_lon}",
             }))
+        return places
+
+    # ------------------------------------------------------------------ public
+
+    def search_clinics(self, lat: float, lon: float, radius_km: float = 10.0) -> List[Dict[str, Any]]:
+        """Return up to MAX_RESULTS places: dermatology providers first, each group nearest first.
+
+        Raises ClinicSearchError when no mirror could answer the dermatology query.
+        A failure of the optional fill query does not fail the search: a short list
+        of real dermatologists beats no list at all.
+        """
+        radius_m = int(min(max(1.0, float(radius_km)), 50.0) * 1000)
+        cache_key = (round(float(lat), 3), round(float(lon), 3), radius_m)
+        now = time.monotonic()
+        with self._cache_lock:
+            hit = self._cache.get(cache_key)
+            if hit and now - hit[0] < CACHE_TTL_SECONDS:
+                return [dict(p) for p in hit[1]]
+
+        seen: Set[Tuple[str, float, float]] = set()
+        places = self._collect(self._query(self._build_dermatology_query(lat, lon, radius_m)), lat, lon, seen)
+
+        if len(places) < MAX_RESULTS:
+            try:
+                fill = self._collect(self._query(self._build_fill_query(lat, lon, radius_m)), lat, lon, seen)
+                places.extend(fill)
+            except ClinicSearchError as exc:
+                logger.warning("Clinic fill query failed (%s), returning dermatology results only", exc.reason)
 
         places.sort(key=lambda p: (not p[0], p[1]))
         clinics = [p[2] for p in places[:MAX_RESULTS]]

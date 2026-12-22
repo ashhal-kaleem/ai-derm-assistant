@@ -7,6 +7,7 @@ from PIL import Image, ImageOps
 
 from starlette.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi.responses import JSONResponse
 
 from src.api.dependencies import (
     get_current_user,
@@ -443,7 +444,13 @@ def get_lesion_timeline(
     return data
 
 
-@router.get("/clinics", response_model=ClinicSearchResponse, tags=["Geolocation"], dependencies=[Depends(enforce_standard_rate_limit)])
+@router.get(
+    "/clinics",
+    response_model=ClinicSearchResponse,
+    responses={503: {"model": ClinicSearchResponse, "description": "Map data source unavailable"}},
+    tags=["Geolocation"],
+    dependencies=[Depends(enforce_standard_rate_limit)],
+)
 def find_nearby_clinics(
     lat: float = Query(..., description="User latitude"),
     lon: float = Query(..., description="User longitude"),
@@ -456,12 +463,17 @@ def find_nearby_clinics(
     try:
         raw_clinics = geo_service.search_clinics(lat=lat, lon=lon, radius_km=radius_km)
     except ClinicSearchError as exc:
-        logger.warning(f"Clinic search unavailable: {exc}")
-        return ClinicSearchResponse(
+        # 503, not 200: a map outage is a failure of this endpoint, and monitoring
+        # and retries have to be able to see it. The body still carries the reason
+        # so the page can say "busy" or "broken" instead of "no doctors nearby".
+        logger.warning(f"Clinic search unavailable ({exc.reason}): {exc}")
+        body = ClinicSearchResponse(
             clinics=[],
             status="unavailable",
-            message="Map data service is busy right now. Please try again in a minute.",
+            message=exc.user_message,
+            reason=exc.reason,
         )
+        return JSONResponse(status_code=503, content=body.model_dump())
     return ClinicSearchResponse(clinics=[ClinicItem(**c) for c in raw_clinics])
 
 

@@ -130,3 +130,6 @@ class ClinicSearchResponse(BaseModel):
     clinics: List[ClinicItem]
     status: str = "ok"
     message: Optional[str] = None
+    # Why the search failed, when it did: "busy" is worth retrying, "broken" and
+    # "unreachable" are not the caller's fault and need different wording.
+    reason: Optional[str] = None

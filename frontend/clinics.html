@@ -1,0 +1,6 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Clinics — DermAssist</title><link rel="stylesheet" href="styles.css"></head><body data-page="clinics"><div class="page"><header><a class="logo" href="index.html">DermAssist</a><nav><a href="scan.html" class="">Scan</a><a href="clinics.html" class="active">Clinics</a><a href="about.html" class="">About</a></nav></header><main class="clin-grid"><div><h1>Skin doctors<br>near you.</h1><p class="clin-sub">Showing dermatologists first.</p><button class="btn" id="use-location" type="button" style="margin-bottom:24px">Use my location</button>
+<p class="status hidden" id="clinic-status" role="status" aria-live="polite"></p><div id="clinic-list"></div>
+<img class="map" src="assets/map.jpg" alt="Map of clinics near you"></main><footer><span>Educational tool, not a medical device. Always consult a dermatologist.</span><span class="fl"><a href="about.html">Privacy</a><a href="#">GitHub</a></span></footer></div><script>document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>{b.parentElement.querySelectorAll('button').forEach(x=>x.classList.remove('on'));b.classList.add('on')});</script><script src="config.js"></script>
+<script src="api.js"></script>
+<script src="app.js"></script>
+</body></html>

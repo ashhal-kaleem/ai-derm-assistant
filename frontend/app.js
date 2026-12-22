@@ -145,10 +145,20 @@
       if (!selected || analyzeBtn.disabled) return;
       analyzeBtn.disabled = true;
       setStatus(status, "Analysing the photo. This usually takes about 15 seconds.", "busy");
+      var drop = document.getElementById("drop");
+      if (drop) drop.classList.add("analyzing");
+      var stopProgress = window.DermassistProgress
+        ? window.DermassistProgress.start(document.getElementById("progress"))
+        : function () {};
+      var finish = function () {
+        stopProgress();
+        if (drop) drop.classList.remove("analyzing");
+      };
 
       var rawAge = ageInput.value.trim();
       var age = rawAge ? parseInt(rawAge, 10) : null;
       if (rawAge && (isNaN(age) || age < 1 || age > 120)) {
+        finish();
         setStatus(status, "Age must be a number between 1 and 120, or left empty.", "err");
         analyzeBtn.disabled = false;
         return;
@@ -181,6 +191,7 @@
           window.location.href = "result.html";
         })
         .catch(function (err) {
+          finish();
           setStatus(status, err && err.message ? err.message : "Something went wrong.", "err");
           analyzeBtn.disabled = false;
         });
@@ -274,6 +285,16 @@
     var button = document.getElementById("use-location");
     var status = document.getElementById("clinic-status");
 
+    function skeleton() {
+      list.innerHTML = "";
+      for (var i = 0; i < 3; i += 1) {
+        var row = document.createElement("div");
+        row.className = "skeleton";
+        row.innerHTML = "<span></span><span></span><span></span>";
+        list.appendChild(row);
+      }
+    }
+
     function render(clinics) {
       list.innerHTML = "";
       if (!clinics.length) {
@@ -323,6 +344,8 @@
           card.appendChild(dir);
         }
 
+        card.setAttribute("data-reveal", "");
+        card.style.setProperty("--d", String(list.children.length));
         list.appendChild(card);
       });
       setStatus(status, "", "");
@@ -334,6 +357,7 @@
         return;
       }
       setStatus(status, "Finding skin doctors near you…", "busy");
+      skeleton();
       button.disabled = true;
       navigator.geolocation.getCurrentPosition(
         function (position) {
@@ -343,6 +367,7 @@
               button.disabled = false;
             })
             .catch(function (err) {
+              list.innerHTML = "";
               setStatus(status, err.message || "Could not find clinics near you.", "err");
               button.disabled = false;
             });

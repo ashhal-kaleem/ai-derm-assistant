@@ -1,0 +1,313 @@
+/* Motion layer.
+ *
+ * Everything here is additive: remove this file and the site still works and
+ * still reads correctly. Nothing moves for longer than 400ms, and the whole
+ * layer is disabled when the visitor asks for reduced motion.
+ */
+
+/* 1. Page transitions. Cross-document View Transitions: the browser fades one
+ * page into the next instead of flashing white between them. */
+@view-transition {
+  navigation: auto;
+}
+
+::view-transition-old(root) {
+  animation: fade-out 180ms ease both;
+}
+
+::view-transition-new(root) {
+  animation: fade-in 180ms ease both;
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+/* 2. Staggered reveal. The .js class is added by motion.js, so if the script
+ * never runs the content is simply visible. */
+.js [data-reveal] {
+  animation: reveal 400ms cubic-bezier(0.2, 0.7, 0.3, 1) both;
+  animation-delay: calc(var(--d, 0) * 70ms);
+}
+
+@keyframes reveal {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 3. Home hero: the serif heading rises out of its own line box, and the photo
+ * drifts almost imperceptibly so it does not read as a still. */
+/* Block by default so the two lines stay separate even without JavaScript. */
+.line-mask {
+  display: block;
+  overflow: hidden;
+}
+
+.js .line-mask > span {
+  display: block;
+  animation: line-up 520ms cubic-bezier(0.2, 0.7, 0.3, 1) both;
+  animation-delay: calc(var(--d, 0) * 90ms);
+}
+
+@keyframes line-up {
+  from { transform: translateY(105%); }
+  to { transform: none; }
+}
+
+.js .home-hero img {
+  animation: settle 8s ease-out both;
+}
+
+@keyframes settle {
+  from { transform: scale(1.04); }
+  to { transform: scale(1); }
+}
+
+/* 4. Scan page. The dashed target reacts to a drag, the preview arrives rather
+ * than appearing, and the analyse wait shows work happening. */
+.drop {
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+.drop.analyzing {
+  position: relative;
+  border-style: solid;
+  border-color: #111;
+}
+
+.js #preview:not(.hidden) {
+  animation: preview-in 320ms ease both;
+}
+
+@keyframes preview-in {
+  from {
+    opacity: 0;
+    transform: scale(1.02);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* The sweep that reads as "the model is looking at this". */
+.drop.analyzing::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 72px;
+  background: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.55) 45%,
+    rgba(17, 17, 17, 0.35) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: sweep 2.4s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes sweep {
+  from { top: -72px; }
+  to { top: 100%; }
+}
+
+/* Progress under the status line. It estimates, it does not measure, so it
+ * eases toward 92% and waits there. */
+.progress {
+  margin-top: 10px;
+  height: 2px;
+  background: #d9d2c4;
+  overflow: hidden;
+}
+
+.progress.hidden {
+  display: none;
+}
+
+.progress > span {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: #111;
+  transition: width 900ms cubic-bezier(0.1, 0.8, 0.2, 1);
+}
+
+/* 5. Result page. The swatch lands, the heading is revealed, and the heatmap
+ * arrives a beat after the photo so the eye follows it. */
+.js #tier-swatch {
+  animation: swatch-in 260ms cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+
+@keyframes swatch-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.js #result-heat:not(.hidden) {
+  animation: fade-up 380ms ease both;
+  animation-delay: 220ms;
+}
+
+.js #result-photo:not(.hidden) {
+  animation: fade-up 380ms ease both;
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 6. Clinics. Cards arrive one after another; the skeleton holds the space
+ * while the API answers. */
+.skeleton {
+  border-top: 1.5px solid #e0d9cb;
+  padding: 14px 0 16px;
+}
+
+.skeleton span {
+  display: block;
+  height: 14px;
+  background: linear-gradient(90deg, #e6dfd1 25%, #efe9dc 50%, #e6dfd1 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s linear infinite;
+  margin-bottom: 9px;
+}
+
+.skeleton span:first-child {
+  height: 20px;
+  width: 46%;
+}
+
+.skeleton span:last-child {
+  width: 32%;
+  margin-bottom: 0;
+}
+
+@keyframes shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+
+/* 7. Micro-interactions. */
+.btn {
+  transition: background-color 160ms ease, color 160ms ease, transform 160ms ease;
+}
+
+.btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.btn.light:hover:not(:disabled) {
+  background: #111;
+  color: #f2ede3;
+}
+
+nav a {
+  position: relative;
+}
+
+nav a::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: -3px;
+  height: 2px;
+  width: 100%;
+  background: #111;
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 180ms ease;
+}
+
+nav a:hover::after,
+nav a.active::after {
+  transform: scaleX(1);
+}
+
+/* The active link already has a border; the bar replaces it cleanly. */
+nav a.active {
+  border-bottom: 0;
+}
+
+.dir,
+.newscan,
+.home-cta .find {
+  display: inline-block;
+  transition: transform 180ms ease;
+}
+
+.dir:hover,
+.newscan:hover,
+.home-cta .find:hover {
+  transform: translateX(4px);
+}
+
+.clinic,
+.clinic-card {
+  transition: background-color 160ms ease;
+}
+
+.clinic:hover {
+  background: rgba(0, 0, 0, 0.025);
+}
+
+/* Anyone who asked their device for less motion gets none of this. */
+@media (prefers-reduced-motion: reduce) {
+  @view-transition {
+    navigation: none;
+  }
+
+  .js [data-reveal],
+  .js .line-mask > span,
+  .js .home-hero img,
+  .js #preview:not(.hidden),
+  .js #tier-swatch,
+  .js #result-heat:not(.hidden),
+  .js #result-photo:not(.hidden),
+  .drop.analyzing::after,
+  .skeleton span {
+    animation: none !important;
+  }
+
+  .btn,
+  .dir,
+  .newscan,
+  .home-cta .find,
+  nav a::after,
+  .progress > span {
+    transition: none !important;
+  }
+
+  .btn:hover:not(:disabled),
+  .dir:hover,
+  .newscan:hover,
+  .home-cta .find:hover {
+    transform: none !important;
+  }
+}

@@ -7,6 +7,18 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 APP_VERSION = "3.0.0"  # v3 ensemble backend
 
+# Values shipped in .env.example are placeholders, not credentials. A health
+# check must not report them as configured.
+_PLACEHOLDER_PREFIXES = ("your_", "your-", "changeme", "change-me", "replace_me", "replace-me", "xxx")
+
+
+def is_real_secret(value: Optional[str]) -> bool:
+    """True only when a secret-looking setting holds a real value, not a placeholder."""
+    if not value:
+        return False
+    v = value.strip().lower()
+    return bool(v) and not v.startswith(_PLACEHOLDER_PREFIXES)
+
 
 class Settings(BaseSettings):
     """Centralized Application Configuration (Single Source of Truth)."""

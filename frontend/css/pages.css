@@ -122,6 +122,9 @@
 .map-tiles{z-index:1}
 .map-tiles img{position:absolute;width:256px;height:256px;user-select:none;pointer-events:none}
 .map-pins{z-index:2;pointer-events:none}
+/* A cluster keeps the first clinic's number and shows how many it stands for. */
+.pin-cluster{box-shadow:0 0 0 3px rgba(242,237,227,.85)}
+.pin-count{position:absolute;top:-7px;right:-7px;min-width:15px;height:15px;padding:0 3px;border-radius:8px;background:var(--ink);color:#f2ede3;font-size:10px;line-height:15px;text-align:center;font-weight:400}
 .pin{position:absolute;transform:translate(-50%,-50%);font:600 13px/1 ui-sans-serif,system-ui,sans-serif}
 .pin-you{width:14px;height:14px;border-radius:50%;background:#1d4ed8;border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.25)}
 .pin-clinic{width:24px;height:24px;border-radius:50%;background:#f2ede3;color:#0a0a0a;border:1.5px solid #0a0a0a;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 3px rgba(0,0,0,.25)}

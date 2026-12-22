@@ -16,6 +16,9 @@ const MIN_ZOOM = 3;
 const MAX_ZOOM = 16;
 // Room left around the outermost pin so a marker is never clipped by the edge.
 const PIN_MARGIN = 88;
+// Two clinics closer than this on screen share one pin with a count: several
+// results can sit within a couple of hundred metres in a dense city.
+const CLUSTER_PX = 30;
 
 function lonToWorldX(lon, zoom) {
   return ((lon + 180) / 360) * Math.pow(2, zoom) * TILE_SIZE;
@@ -76,7 +79,6 @@ export function render(root) {
   let lastPosition = null;
   let radiusIndex = 0;
   let mapState = null;
-  let resizeTimer = 0;
 
   function drawMap(origin, rows) {
     // Unhide first: a display:none element measures zero, and the tiles would
@@ -84,7 +86,7 @@ export function render(root) {
     mapEl.classList.remove("hidden");
     const width = mapEl.clientWidth || 640;
     const height = mapEl.clientHeight || 320;
-    mapState = { origin, rows, width };
+    mapState = { origin, rows, width, height };
     const points = [{ lat: origin.lat, lon: origin.lon }].concat(
       rows.map((c) => ({ lat: c.lat, lon: c.lon }))
     );
@@ -131,35 +133,63 @@ export function render(root) {
     you.style.top = latToWorldY(origin.lat, zoom) - originY + "px";
     pinsEl.appendChild(you);
 
+    // Cluster by screen distance, so five clinics inside 200 m stay readable.
+    const clusters = [];
     rows.forEach((clinic, index) => {
+      const x = lonToWorldX(clinic.lon, zoom) - originX;
+      const y = latToWorldY(clinic.lat, zoom) - originY;
+      const near = clusters.find(
+        (cluster) => Math.abs(cluster.x - x) <= CLUSTER_PX && Math.abs(cluster.y - y) <= CLUSTER_PX
+      );
+      if (near) {
+        near.members.push({ index, clinic });
+        near.x = (near.x * (near.members.length - 1) + x) / near.members.length;
+        near.y = (near.y * (near.members.length - 1) + y) / near.members.length;
+      } else {
+        clusters.push({ x, y, members: [{ index, clinic }] });
+      }
+    });
+
+    clusters.forEach((cluster) => {
+      const first = cluster.members[0];
       const pin = document.createElement("span");
-      pin.className = "pin pin-clinic" + (clinic.is_dermatology ? " pin-derm" : "");
-      pin.textContent = String(index + 1);
-      pin.title = clinic.name || "Skin clinic";
-      pin.style.left = lonToWorldX(clinic.lon, zoom) - originX + "px";
-      pin.style.top = latToWorldY(clinic.lat, zoom) - originY + "px";
+      pin.className =
+        "pin pin-clinic" +
+        (first.clinic.is_dermatology ? " pin-derm" : "") +
+        (cluster.members.length > 1 ? " pin-cluster" : "");
+      pin.textContent = String(first.index + 1);
+      if (cluster.members.length > 1) {
+        const badge = document.createElement("b");
+        badge.className = "pin-count";
+        badge.textContent = String(cluster.members.length);
+        pin.appendChild(badge);
+      }
+      pin.title = cluster.members
+        .map((member) => member.index + 1 + ". " + (member.clinic.name || "Skin clinic"))
+        .join("\n");
+      pin.style.left = cluster.x + "px";
+      pin.style.top = cluster.y + "px";
       pinsEl.appendChild(pin);
     });
 
     if (mapPrompt) mapPrompt.classList.add("hidden");
     reveal(root);
 
-    // Fonts and grid track sizing can settle after this first pass, which
-    // leaves bare background to the right of the tiles. Re-measure once and
-    // redraw if the box really changed.
-    requestAnimationFrame(() => {
-      if (!mapState || !document.body.contains(mapEl)) return;
-      const now = mapEl.clientWidth;
-      if (now && Math.abs(now - mapState.width) > 8) drawMap(mapState.origin, mapState.rows);
-    });
   }
 
-  window.addEventListener("resize", () => {
-    clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => {
-      if (mapState && document.body.contains(mapEl)) drawMap(mapState.origin, mapState.rows);
-    }, 150);
+  // The box is sized by the grid, and it changes when the list grows, when the
+  // fonts land and when the window resizes. Watch the element itself instead of
+  // guessing when layout has settled: a stale measurement leaves bare
+  // background beside the tiles and the map short of its column.
+  const mapObserver = new ResizeObserver(() => {
+    if (!mapState || !document.body.contains(mapEl)) return;
+    const width = mapEl.clientWidth;
+    const height = mapEl.clientHeight;
+    const widthChanged = width && Math.abs(width - mapState.width) > 8;
+    const heightChanged = height && Math.abs(height - mapState.height) > 8;
+    if (widthChanged || heightChanged) drawMap(mapState.origin, mapState.rows);
   });
+  mapObserver.observe(mapEl);
 
   function skeleton() {
     list.innerHTML = "";

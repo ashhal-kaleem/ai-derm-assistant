@@ -32,5 +32,8 @@ UPDATE storage.buckets SET public = false WHERE id = 'scans';
 
 -- 4. Verification. Expect public = false.
 SELECT id, public, file_size_limit FROM storage.buckets WHERE id = 'scans';
-SELECT policyname, roles, cmd FROM pg_policies
-WHERE schemaname = 'storage' AND tablename = 'objects' AND qual LIKE '%scans%';
+-- Both halves matter: an INSERT policy keeps its predicate in with_check, so
+-- filtering on qual alone silently hides it and makes the output look wrong.
+SELECT policyname, roles, cmd, qual, with_check FROM pg_policies
+WHERE schemaname = 'storage' AND tablename = 'objects'
+  AND (qual LIKE '%scans%' OR with_check LIKE '%scans%');

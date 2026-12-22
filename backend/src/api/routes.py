@@ -25,6 +25,7 @@ from src.core.rate_limit import enforce_rate_limit, enforce_standard_rate_limit,
 from src.core.security import validate_image_payload
 from src.api.schemas import (
     ClassProbabilityResponse,
+    GeocodeResponse,
     ClinicalSummaryRequest,
     ClinicalSummaryResponse,
     ClinicItem,
@@ -47,6 +48,7 @@ from src.domain.models import (
     CLASS_NAMES,
     normalize_anatomical_site,
 )
+from src.services.geocoding import GeocodeError, geocode
 from src.services.geolocation_service import (
     EMPTY_MESSAGE,
     ClinicSearchError,
@@ -489,6 +491,25 @@ def find_nearby_clinics(
         data_snapshot=result.snapshot,
         attribution=result.attribution,
     )
+
+
+@router.get(
+    "/geocode",
+    response_model=GeocodeResponse,
+    responses={404: {"description": "No place matched"}, 503: {"description": "Geocoder unavailable"}},
+    tags=["Geolocation"],
+    dependencies=[Depends(enforce_standard_rate_limit)],
+)
+def geocode_place(q: str = Query(..., min_length=2, max_length=120, description="Town, area or postcode")):
+    """Resolve a typed place to coordinates, for a browser that refuses geolocation."""
+    try:
+        match = geocode(q)
+    except GeocodeError as exc:
+        logger.warning(f"Geocoder unavailable: {exc}")
+        raise HTTPException(status_code=503, detail="The place lookup is unavailable right now.")
+    if not match:
+        raise HTTPException(status_code=404, detail="Could not find that place.")
+    return GeocodeResponse(**match)
 
 
 @router.post("/clinical-summary", response_model=ClinicalSummaryResponse, tags=["Advisory"], dependencies=[Depends(enforce_rate_limit)])

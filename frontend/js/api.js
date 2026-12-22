@@ -144,6 +144,23 @@ export async function report(prediction) {
   return response.json();
 }
 
+export async function geocode(query) {
+  assertConfigured();
+  const response = await fetch(BASE + "/geocode?q=" + encodeURIComponent(query));
+  if (!response.ok) {
+    let body = null;
+    try {
+      body = await response.json();
+    } catch (err) {
+      body = null;
+    }
+    const fallback =
+      response.status === 404 ? "Could not find that place." : "The place lookup is unavailable right now.";
+    throw new ApiError((body && body.detail) || fallback, response.status);
+  }
+  return response.json();
+}
+
 export async function clinics(lat, lon, radiusKm) {
   assertConfigured();
   let query = "?lat=" + encodeURIComponent(lat) + "&lon=" + encodeURIComponent(lon);

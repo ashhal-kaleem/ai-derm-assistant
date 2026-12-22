@@ -126,6 +126,12 @@ class ClinicItem(BaseModel):
     directions_url: str
 
 
+class GeocodeResponse(BaseModel):
+    lat: float
+    lon: float
+    label: str
+
+
 class ClinicSearchResponse(BaseModel):
     clinics: List[ClinicItem]
     status: str = "ok"

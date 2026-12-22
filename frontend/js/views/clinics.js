@@ -1,5 +1,5 @@
 // Clinics: find skin doctors near the visitor and show them on a real map.
-import { clinics } from "../api.js";
+import { clinics, geocode } from "../api.js";
 import { reveal } from "../motion.js";
 import { setStatus } from "../ui.js";
 
@@ -16,9 +16,8 @@ const MIN_ZOOM = 3;
 const MAX_ZOOM = 16;
 // Room left around the outermost pin so a marker is never clipped by the edge.
 const PIN_MARGIN = 88;
-// Two clinics closer than this on screen share one pin with a count: several
-// results can sit within a couple of hundred metres in a dense city.
-const CLUSTER_PX = 30;
+// Minimum on-screen gap between two pins before the second is pushed aside.
+const PIN_GAP = 24;
 
 function lonToWorldX(lon, zoom) {
   return ((lon + 180) / 360) * Math.pow(2, zoom) * TILE_SIZE;
@@ -47,22 +46,30 @@ function fitZoom(points, width, height) {
 
 export function render(root) {
   root.innerHTML = `
-<div>
+<div class="clin-head">
   <h1>Skin doctors<br>near you.</h1>
   <p class="clin-sub" id="clinic-sub">Dermatologists come first, then other skin clinics.</p>
   <button class="btn" id="use-location" type="button" style="margin-bottom:12px">Use my location</button>
-  <button class="btn btn-quiet hidden" id="widen" type="button" style="margin-bottom:24px">Search a wider area</button>
+  <button class="btn btn-quiet hidden" id="widen" type="button" style="margin-bottom:12px">Search a wider area</button>
+  <form class="clin-place" id="place-form" autocomplete="off">
+    <input id="place-input" type="search" name="q" placeholder="Or type a town or area" aria-label="Town or area">
+    <button class="btn btn-quiet" type="submit" id="place-submit">Search</button>
+  </form>
   <p class="status hidden" id="clinic-status" role="status" aria-live="polite"></p>
+</div>
+<div class="clin-mapcol">
+  <div class="map-wrap" data-reveal>
+    <div id="clinic-map" class="map hidden" role="img" aria-label="Map of skin doctors near you">
+      <div class="map-tiles" id="map-tiles"></div>
+      <div class="map-pins" id="map-pins"></div>
+      <p class="map-credit">© OpenStreetMap contributors</p>
+    </div>
+    <p class="map-prompt" id="map-prompt">Share your location, or type a town above, and the map fills in with the doctors closest to you.</p>
+  </div>
+</div>
+<div class="clin-listcol">
   <div id="clinic-list"></div>
   <p class="data-credit hidden" id="clinic-credit"></p>
-</div>
-<div class="map-wrap" data-reveal>
-  <div id="clinic-map" class="map hidden" role="img" aria-label="Map of skin doctors near you">
-    <div class="map-tiles" id="map-tiles"></div>
-    <div class="map-pins" id="map-pins"></div>
-    <p class="map-credit">© OpenStreetMap contributors</p>
-  </div>
-  <p class="map-prompt" id="map-prompt">Share your location and the map fills in with the doctors closest to you.</p>
 </div>`;
 
   const list = root.querySelector("#clinic-list");
@@ -75,6 +82,9 @@ export function render(root) {
   const mapPrompt = root.querySelector("#map-prompt");
   const sub = root.querySelector("#clinic-sub");
   const credit = root.querySelector("#clinic-credit");
+  const placeForm = root.querySelector("#place-form");
+  const placeInput = root.querySelector("#place-input");
+  const placeSubmit = root.querySelector("#place-submit");
 
   let lastPosition = null;
   let radiusIndex = 0;
@@ -133,42 +143,33 @@ export function render(root) {
     you.style.top = latToWorldY(origin.lat, zoom) - originY + "px";
     pinsEl.appendChild(you);
 
-    // Cluster by screen distance, so five clinics inside 200 m stay readable.
-    const clusters = [];
+    // One pin per clinic, always numbered to match the list. Two clinics a few
+    // metres apart would land on the same pixel, so a pin that collides is
+    // pushed out along a small spiral until it clears its neighbours. Numbering
+    // stays 1..N: no merging, no renumbering, no unreadable stack.
+    const placed = [];
     rows.forEach((clinic, index) => {
-      const x = lonToWorldX(clinic.lon, zoom) - originX;
-      const y = latToWorldY(clinic.lat, zoom) - originY;
-      const near = clusters.find(
-        (cluster) => Math.abs(cluster.x - x) <= CLUSTER_PX && Math.abs(cluster.y - y) <= CLUSTER_PX
-      );
-      if (near) {
-        near.members.push({ index, clinic });
-        near.x = (near.x * (near.members.length - 1) + x) / near.members.length;
-        near.y = (near.y * (near.members.length - 1) + y) / near.members.length;
-      } else {
-        clusters.push({ x, y, members: [{ index, clinic }] });
+      const baseX = lonToWorldX(clinic.lon, zoom) - originX;
+      const baseY = latToWorldY(clinic.lat, zoom) - originY;
+      let x = baseX;
+      let y = baseY;
+      let attempt = 0;
+      while (placed.some((p) => Math.hypot(p.x - x, p.y - y) < PIN_GAP) && attempt < 48) {
+        const angle = attempt * 2.4;
+        const radius = 12 + attempt * 2.4;
+        x = baseX + Math.cos(angle) * radius;
+        y = baseY + Math.sin(angle) * radius;
+        attempt += 1;
       }
-    });
+      placed.push({ x, y });
 
-    clusters.forEach((cluster) => {
-      const first = cluster.members[0];
       const pin = document.createElement("span");
-      pin.className =
-        "pin pin-clinic" +
-        (first.clinic.is_dermatology ? " pin-derm" : "") +
-        (cluster.members.length > 1 ? " pin-cluster" : "");
-      pin.textContent = String(first.index + 1);
-      if (cluster.members.length > 1) {
-        const badge = document.createElement("b");
-        badge.className = "pin-count";
-        badge.textContent = String(cluster.members.length);
-        pin.appendChild(badge);
-      }
-      pin.title = cluster.members
-        .map((member) => member.index + 1 + ". " + (member.clinic.name || "Skin clinic"))
-        .join("\n");
-      pin.style.left = cluster.x + "px";
-      pin.style.top = cluster.y + "px";
+      pin.className = "pin pin-clinic" + (clinic.is_dermatology ? " pin-derm" : "");
+      pin.textContent = String(index + 1);
+      pin.dataset.clinic = String(index + 1);
+      pin.title = index + 1 + ". " + (clinic.name || "Skin clinic");
+      pin.style.left = x + "px";
+      pin.style.top = y + "px";
       pinsEl.appendChild(pin);
     });
 
@@ -338,6 +339,32 @@ export function render(root) {
     search(lastPosition.lat, lastPosition.lon);
   });
 
+  // A typed place goes through the same search path as a shared location, so a
+  // refused permission leaves the page working.
+  if (placeForm) {
+    placeForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const query = (placeInput.value || "").trim();
+      if (query.length < 2) {
+        setStatus(statusEl, "Type a town or area, for example Nagpur.", "err");
+        return;
+      }
+      placeSubmit.disabled = true;
+      setStatus(statusEl, "Looking up " + query + "…", "busy");
+      try {
+        const place = await geocode(query);
+        lastPosition = { lat: place.lat, lon: place.lon };
+        radiusIndex = 0;
+        sub.textContent = "Skin doctors near " + place.label + ".";
+        await search(place.lat, place.lon);
+      } catch (err) {
+        setStatus(statusEl, err.message || "Could not find that place.", "err");
+      } finally {
+        placeSubmit.disabled = false;
+      }
+    });
+  }
+
   button.addEventListener("click", () => {
     if (!navigator.geolocation) {
       setStatus(
@@ -361,10 +388,11 @@ export function render(root) {
         list.innerHTML = "";
         setStatus(
           statusEl,
-          "Location was not shared. Allow it in your browser, or search for a dermatologist near you.",
+          "Location was not shared. Type a town or area above and search that instead.",
           "err"
         );
         button.disabled = false;
+        if (placeInput) placeInput.focus();
       },
       { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 }
     );

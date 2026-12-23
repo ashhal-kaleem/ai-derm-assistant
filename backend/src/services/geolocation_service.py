@@ -457,6 +457,30 @@ class GeolocationService:
 
     # ------------------------------------------------------------------ public
 
+    @staticmethod
+    def _dedup(clinics: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Drop a clinic that appears twice: same name within 500 m.
+
+        The snapshot carries the same facility more than once (Bhopal returned
+        Aarambh Clinic twice at 4.84 km), and the two live sources give one
+        clinic slightly different coordinates, so matching on an exact position
+        is not enough.
+        """
+        kept: List[Dict[str, Any]] = []
+        for clinic in clinics:
+            duplicate = False
+            for other in kept:
+                if other["name"].strip().lower() != clinic["name"].strip().lower():
+                    continue
+                if calculate_haversine_distance(
+                    other["lat"], other["lon"], clinic["lat"], clinic["lon"]
+                ) < 0.5:
+                    duplicate = True
+                    break
+            if not duplicate:
+                kept.append(clinic)
+        return kept
+
     def _with_snapshot_fill(
         self,
         clinics: List[Dict[str, Any]],
@@ -508,7 +532,7 @@ class GeolocationService:
                 clinics=clinics, source=source, attribution=attribution, radius_km=radius_km
             )
         rows = sorted(
-            rows,
+            self._dedup(rows),
             key=lambda c: (
                 not (c["is_dermatology"] or c.get("category") == "Skin clinic"),
                 c["distance_km"],
@@ -649,7 +673,7 @@ class GeolocationService:
             if clinic_dataset.covers(lat, lon):
                 dataset = clinic_dataset.get_dataset()
                 for radius in radii:
-                    bundled = dataset.search(lat, lon, radius, MAX_RESULTS)
+                    bundled = self._dedup(dataset.search(lat, lon, radius, MAX_RESULTS))
                     if bundled:
                         return ClinicSearchResult(
                             clinics=bundled,

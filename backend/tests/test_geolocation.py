@@ -840,3 +840,18 @@ def test_the_page_says_which_stage_it_is_at():
     jsx = (Path(__file__).resolve().parents[2] / "frontend" / "src" / "views" / "Clinics.jsx").read_text()
     assert "Checking the live map data…" in jsx
     assert "falling back to saved map data" in jsx
+
+
+def test_the_same_clinic_is_not_listed_twice(monkeypatch):
+    """Bhopal returned Aarambh Clinic twice at 4.84 km from the snapshot."""
+    _reset_circuit()
+    _with_geoapify(monkeypatch, {})
+
+    def down(self, **kw):
+        raise ClinicSearchError("all Overpass mirrors failed", geo.REASON_BUSY)
+
+    monkeypatch.setattr(GeolocationService, "search_clinics", down)
+    result = GeolocationService().search(23.2599, 77.4126, 50)
+    names = [c["name"].strip().lower() for c in result.clinics]
+    assert len(names) == len(set(names)), f"duplicate clinics in the list: {names}"
+    assert result.clinics

@@ -639,7 +639,6 @@ def test_a_sparse_neighbourhood_answer_stands_and_is_topped_up(monkeypatch):
         10.0: [_clinic("Near A", *LONDON, 1.0), _clinic("Near B", *LONDON, 2.0)],
         25.0: [_clinic(f"Clinic {i}", *LONDON, float(i)) for i in range(6)],
     })
-    orig = GeolocationService.search_clinics
     def live(self, lat, lon, radius_km):
         asked.append(radius_km)
         return [_clinic("Live C", *LONDON, 3.0)]

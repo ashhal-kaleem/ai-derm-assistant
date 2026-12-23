@@ -39,7 +39,7 @@ async function request(url, init, timeoutMs) {
     : null;
   try {
     return await fetch(url, { ...init, signal: controller.signal });
-  } catch {
+  } catch (err) {
     if (timedOut) {
       throw new ApiError(
         "That took too long. Check your connection and try again.",

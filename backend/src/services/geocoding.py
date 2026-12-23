@@ -32,6 +32,51 @@ _CACHE_MAX = 200
 class GeocodeError(RuntimeError):
     """The geocoder could not answer; distinct from 'no such place'."""
 
+# A typed place is often ambiguous, and the geocoder's first hit is not
+# always the place meant: "Lahore" resolves to a village in Virginia and
+# "Delhi" to a town in Iowa, ahead of the Pakistani and Indian cities.
+# Candidates are therefore fetched in a small list and re-ranked: an explicit
+# country in the query ("Delhi, India") filters the list, and among exact
+# name matches the far more popular place wins. The label carries the
+# country so the page can show which Lahore it found.
+_COUNTRY_HINTS = {
+    "pakistan": "pk", "india": "in", "usa": "us", "united states": "us",
+    "uk": "gb", "united kingdom": "gb", "uae": "ae",
+    "united arab emirates": "ae", "canada": "ca", "australia": "au",
+    "bangladesh": "bd", "nepal": "np", "sri lanka": "lk",
+}
+
+
+def _country_hint(text: str) -> Optional[str]:
+    if "," not in text:
+        return None
+    return _COUNTRY_HINTS.get(text.rsplit(",", 1)[1].strip().lower())
+
+
+def _base_name(text: str) -> str:
+    return text.split(",", 1)[0].strip().lower()
+
+
+def _pick(candidates, text):
+    """candidates: list of dicts with name, country_code, popularity,
+    importance. Returns the chosen candidate dict."""
+    hint = _country_hint(text)
+    pool = candidates
+    if hint:
+        matching = [c for c in candidates if c.get("country_code") == hint]
+        if matching:
+            pool = matching
+    base = _base_name(text)
+    exact = [c for c in pool if (c.get("name") or "").strip().lower() == base]
+    if exact:
+        best = max(exact, key=lambda c: (c.get("popularity") or 0, c.get("importance") or 0))
+        first = pool[0]
+        # Only override the geocoder's own order when the exact match is
+        # plainly the bigger place, so area searches keep their first hit.
+        if first in exact or (best.get("popularity") or 0) >= (first.get("popularity") or 0) + 1:
+            return best
+    return pool[0]
+
 
 def _fetch_json(request: urllib.request.Request):
     try:
@@ -45,7 +90,7 @@ def _fetch_json(request: urllib.request.Request):
 
 def _geocode_geoapify(text: str, api_key: str) -> Optional[dict]:
     params = urllib.parse.urlencode(
-        {"text": text, "limit": 1, "lang": "en", "apiKey": api_key}
+        {"text": text, "limit": 10, "lang": "en", "apiKey": api_key}
     )
     request = urllib.request.Request(
         GEOAPIFY_GEOCODE_URL + "?" + params,
@@ -57,7 +102,18 @@ def _geocode_geoapify(text: str, api_key: str) -> Optional[dict]:
         raise GeocodeError("geocoder returned an unexpected payload")
     if not features:
         return None
-    props = features[0].get("properties") or {}
+    candidates = []
+    for feature in features:
+        props = feature.get("properties") or {}
+        rank = props.get("rank") or {}
+        candidates.append({
+            "props": props,
+            "name": props.get("city") or props.get("name"),
+            "country_code": (props.get("country_code") or "").lower() or None,
+            "popularity": rank.get("popularity"),
+            "importance": rank.get("importance"),
+        })
+    props = _pick(candidates, text)["props"]
     try:
         label = (
             props.get("city")
@@ -65,6 +121,12 @@ def _geocode_geoapify(text: str, api_key: str) -> Optional[dict]:
             or (props.get("formatted") or text).split(",")[0].strip()
             or text
         )
+        country = props.get("country") or (
+            (props.get("formatted") or "").rsplit(",", 1)[-1].strip()
+            if "," in (props.get("formatted") or "") else ""
+        )
+        if country and country.lower() not in label.lower():
+            label = f"{label}, {country}"
         return {"lat": float(props["lat"]), "lon": float(props["lon"]), "label": label}
     except (KeyError, TypeError, ValueError) as exc:
         raise GeocodeError("geocoder returned an unusable result") from exc
@@ -72,7 +134,7 @@ def _geocode_geoapify(text: str, api_key: str) -> Optional[dict]:
 
 def _geocode_nominatim(text: str) -> Optional[dict]:
     params = urllib.parse.urlencode(
-        {"q": text, "format": "jsonv2", "limit": 1, "addressdetails": 0}
+        {"q": text, "format": "jsonv2", "limit": 10, "addressdetails": 1}
     )
     request = urllib.request.Request(
         NOMINATIM_URL + "?" + params,
@@ -83,13 +145,25 @@ def _geocode_nominatim(text: str) -> Optional[dict]:
         raise GeocodeError("geocoder returned an unexpected payload")
     if not payload:
         return None
-    best = payload[0]
+    candidates = []
+    for item in payload:
+        display = item.get("display_name") or ""
+        candidates.append({
+            "item": item,
+            "name": item.get("name") or display.split(",")[0].strip(),
+            "country_code": ((item.get("address") or {}).get("country_code") or "").lower() or None,
+            # Nominatim has no popularity; importance is its size signal.
+            "popularity": item.get("importance"),
+            "importance": item.get("importance"),
+        })
+    best = _pick(candidates, text)["item"]
     try:
-        return {
-            "lat": float(best["lat"]),
-            "lon": float(best["lon"]),
-            "label": (best.get("display_name") or text).split(",")[0].strip() or text,
-        }
+        display = best.get("display_name") or text
+        parts = [part.strip() for part in display.split(",") if part.strip()]
+        label = parts[0] if parts else text
+        if len(parts) > 1 and parts[-1].lower() not in label.lower():
+            label = f"{label}, {parts[-1]}"
+        return {"lat": float(best["lat"]), "lon": float(best["lon"]), "label": label}
     except (KeyError, TypeError, ValueError) as exc:
         raise GeocodeError("geocoder returned an unusable result") from exc
 

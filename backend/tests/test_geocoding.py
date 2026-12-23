@@ -42,7 +42,7 @@ def test_geocode_returns_coordinates_and_a_label(monkeypatch):
         "display_name": "Nagpur, Maharashtra, India",
     }])
     result = geocoding.geocode("Nagpur")
-    assert result == {"lat": 21.1458, "lon": 79.0882, "label": "Nagpur"}
+    assert result == {"lat": 21.1458, "lon": 79.0882, "label": "Nagpur, India"}
     assert "nominatim.openstreetmap.org/search" in seen["url"]
     assert "q=Nagpur" in seen["url"]
     # Nominatim asks for a descriptive User-Agent.
@@ -126,7 +126,7 @@ def test_geocode_prefers_geoapify_when_key_configured(monkeypatch):
                        "formatted": "Karachi, Sindh, Pakistan"},
     }]})
     result = geocoding.geocode("Karachi")
-    assert result == {"lat": 24.8608, "lon": 67.0011, "label": "Karachi"}
+    assert result == {"lat": 24.8608, "lon": 67.0011, "label": "Karachi, Pakistan"}
     assert "api.geoapify.com/v1/geocode/search" in seen["url"]
     assert "text=Karachi" in seen["url"]
 
@@ -148,5 +148,37 @@ def test_geocode_falls_back_to_nominatim_when_geoapify_fails(monkeypatch):
     monkeypatch.setattr(geocoding.urllib.request, "urlopen", fake_urlopen)
     geocoding._CACHE.clear()
     result = geocoding.geocode("Nagpur")
-    assert result == {"lat": 21.1458, "lon": 79.0882, "label": "Nagpur"}
+    assert result == {"lat": 21.1458, "lon": 79.0882, "label": "Nagpur, India"}
     assert len(calls) == 2
+
+
+def _feature(name, lat, lon, country, code, popularity):
+    return {"properties": {
+        "lat": lat, "lon": lon, "city": name, "country": country,
+        "country_code": code, "formatted": f"{name}, {country}",
+        "rank": {"popularity": popularity, "importance": popularity / 10},
+    }}
+
+
+def test_geocode_ambiguous_name_picks_the_major_city(monkeypatch):
+    # Live bug: "Lahore" resolved to Lahore, Virginia (38.19, -77.96), so the
+    # clinic finder showed US clinics. The exact-name candidate with far
+    # higher popularity is the city the visitor meant.
+    _with_geoapify_key(monkeypatch)
+    _patch(monkeypatch, {"features": [
+        _feature("Lahore", 38.1987457, -77.9694418, "United States", "us", 2.1),
+        _feature("Lahore", 31.5656822, 74.3141829, "Pakistan", "pk", 8.4),
+    ]})
+    result = geocoding.geocode("Lahore")
+    assert result == {"lat": 31.5656822, "lon": 74.3141829, "label": "Lahore, Pakistan"}
+
+
+def test_geocode_explicit_country_filters_candidates(monkeypatch):
+    # Live bug: even "Delhi, India" resolved to Delhi, Louisiana.
+    _with_geoapify_key(monkeypatch)
+    _patch(monkeypatch, {"features": [
+        _feature("Delhi", 32.4576421, -91.4931736, "United States", "us", 2.4),
+        _feature("Delhi", 28.6139, 77.2090, "India", "in", 8.9),
+    ]})
+    result = geocoding.geocode("Delhi, India")
+    assert result == {"lat": 28.6139, "lon": 77.2090, "label": "Delhi, India"}

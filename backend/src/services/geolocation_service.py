@@ -38,8 +38,20 @@ FILL_QUERY_LIMIT = 30
 # cap turned a slow-but-working server into "runtime error: Query timed out"
 # and threw the results away, so the query allows 25 s and the client allows 30 s.
 OVERPASS_SERVER_TIMEOUT = 12  # sent inside the query as [timeout:]
-MIRROR_TIMEOUT_SECONDS = 10.0  # per HTTP attempt, above the measured 7 s answer
-SEARCH_DEADLINE_SECONDS = 20.0  # whole search, both mirrors and the retry included
+# Measured on 2026-12-23, 50 km Nagpur query: a healthy overpass-api.de answers
+# in 0.5 s, the slow global mirror in 7 s, and a busy or hung one costs the whole
+# per-attempt timeout. 6 s per attempt and 12 s for the tier keeps a cold page
+# under about fifteen seconds, where the old 20 s deadline plus retries ran to
+# 45-52 s on a bad day.
+MIRROR_TIMEOUT_SECONDS = 6.0  # per HTTP attempt
+SEARCH_DEADLINE_SECONDS = 12.0  # whole live tier, both mirrors and the retry
+
+# How long a failed live tier is skipped for. Measured on 2026-12-23: the bad
+# windows on overpass-api.de lasted 6+ minutes (15:06-15:12 UTC) and 7+ minutes
+# (15:33-15:40 UTC) while a good window answers in 0.5 s, so probing once every
+# two minutes costs little and recovers soon after the window closes. While the
+# circuit is open the bundled snapshot answers in about 0.1 s.
+CIRCUIT_OPEN_SECONDS = 120.0
 # The primary answers 502 "at capacity" in 0.5 s when it is loaded, and answers
 # the same query in 0.5 s when it is not, so a short retry ladder is cheap and
 # catches a good window: measured on 2026-12-23, a 50 km Nagpur query succeeded
@@ -300,6 +312,26 @@ class GeolocationService:
 
         return payload
 
+    # Process-wide, so one busy public instance does not cost every request its
+    # retries. Half-open: once the window passes, the next call probes again.
+    _circuit_open_until = 0.0
+    _circuit_lock = threading.Lock()
+
+    def circuit_is_open(self) -> bool:
+        with GeolocationService._circuit_lock:
+            return time.monotonic() < GeolocationService._circuit_open_until
+
+    def _open_circuit(self) -> None:
+        with GeolocationService._circuit_lock:
+            GeolocationService._circuit_open_until = time.monotonic() + CIRCUIT_OPEN_SECONDS
+        logger.warning("Overpass circuit opened for %.0f s", CIRCUIT_OPEN_SECONDS)
+
+    def _close_circuit(self) -> None:
+        with GeolocationService._circuit_lock:
+            if GeolocationService._circuit_open_until:
+                GeolocationService._circuit_open_until = 0.0
+                logger.info("Overpass circuit closed: a mirror answered")
+
     def _query(self, query: str) -> Dict[str, Any]:
         """Run one query across the mirrors, racing the first two.
 
@@ -313,6 +345,12 @@ class GeolocationService:
         Raises ClinicSearchError carrying the most actionable failure reason
         when every attempt fails.
         """
+        if self.circuit_is_open():
+            # A mirror failed minutes ago and nothing has answered since: do not
+            # spend the visitor's time on it. The caller falls through to the
+            # next source, which is why a cold page is fast even while it is down.
+            raise ClinicSearchError("overpass circuit open, skipping the live tier", REASON_BUSY)
+
         deadline = time.monotonic() + SEARCH_DEADLINE_SECONDS
         failures: List[_MirrorFailure] = []
         urls = list(self.OVERPASS_URLS)
@@ -340,7 +378,9 @@ class GeolocationService:
                     for future in done:
                         url = pending.pop(future)
                         try:
-                            return future.result()
+                            payload = future.result()
+                            self._close_circuit()
+                            return payload
                         except _MirrorFailure as failure:
                             failures.append(failure)
                             logger.warning("Overpass %s failed (%s): %s", url, failure.reason, failure.detail)
@@ -353,11 +393,14 @@ class GeolocationService:
             if deadline - time.monotonic() <= 1.0:
                 break
             try:
-                return attempt(url)
+                payload = attempt(url)
+                self._close_circuit()
+                return payload
             except _MirrorFailure as failure:
                 failures.append(failure)
                 logger.warning("Overpass %s failed (%s): %s", url, failure.reason, failure.detail)
 
+        self._open_circuit()
         reason = _worst_reason(failures)
         summary = "; ".join(f"{f.reason}: {f.detail}" for f in failures[-3:]) or "no mirrors configured"
         raise ClinicSearchError(f"all Overpass mirrors failed ({reason}): {summary}", reason)

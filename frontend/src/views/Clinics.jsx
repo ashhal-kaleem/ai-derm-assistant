@@ -207,6 +207,20 @@ export default function Clinics() {
     setStatus({ text: "Finding skin doctors within " + SEARCH_RADIUS_KM + " km…", kind: "busy" });
     setLoading(true);
     setBusy(true);
+    // A cold search asks a public map service first and can take several
+    // seconds. Say which stage it is at instead of leaving one line spinning.
+    const stageTimers = [
+      setTimeout(() => {
+        if (seq === searchSeq.current) {
+          setStatus({ text: "Checking the live map data…", kind: "busy" });
+        }
+      }, 2500),
+      setTimeout(() => {
+        if (seq === searchSeq.current) {
+          setStatus({ text: "The live map is slow — falling back to saved map data…", kind: "busy" });
+        }
+      }, 9000),
+    ];
     try {
       const body = await clinics(lat, lon, SEARCH_RADIUS_KM, controller.signal);
       if (seq !== searchSeq.current) return;
@@ -271,6 +285,7 @@ export default function Clinics() {
       setResult(null);
       setStatus({ text: err.message || "Could not find clinics near you.", kind: "err" });
     } finally {
+      stageTimers.forEach(clearTimeout);
       if (seq === searchSeq.current) {
         setLoading(false);
         setBusy(false);

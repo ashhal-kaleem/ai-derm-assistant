@@ -57,6 +57,21 @@ export const TIER = {
   red: { heading: "See a doctor soon", swatch: "#a33a2f" },
 };
 
+// What the result page shows when the model abstains (is_actionable === false).
+// It must never show a named class here: the report prints "Inconclusive" and
+// the guidance in backend/src/api/routes.py (ABSTENTION_GUIDANCE) for the same
+// scan, so the two would contradict each other. Keep this wording in step with
+// that constant.
+export const ABSTAIN = {
+  heading: "Inconclusive",
+  swatch: "#b8873b",
+  sub: "No lesion type was assigned from this photo.",
+  meaning: [
+    "Retake the photo in focus, with the lesion filling the frame.",
+    "Have any persistent, changing, bleeding or suspicious lesion examined by a dermatologist.",
+  ],
+};
+
 export function surety(confidence) {
   if (confidence >= 0.9) return "The AI is very sure.";
   if (confidence >= 0.75) return "The AI is fairly sure.";

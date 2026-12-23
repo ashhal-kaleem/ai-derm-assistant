@@ -66,6 +66,16 @@ logger = logging.getLogger("dermassist.routes")
 MAX_IMAGE_SIDE = 1024
 ALLOWED_SEXES = ("male", "female", "other")
 
+# What the patient is told when the model abstains. The result page shows the
+# same statement (frontend/js/ui.js, ABSTAIN) and the PDF report prints it in
+# the Clinical Analysis section, so the page and the report cannot disagree.
+ABSTENTION_GUIDANCE = (
+    "This image was inconclusive and no lesion type was assigned. "
+    "Please retake the photo in focus with the lesion filling the frame and "
+    "have any persistent, changing, bleeding, or suspicious lesion examined "
+    "by a dermatologist."
+)
+
 router = APIRouter()
 
 
@@ -249,27 +259,24 @@ async def predict_lesion(
 
     # 2. Generate Groq clinical advisory summary
     clinical_summary = None
-    if generate_summary:
-        if prediction.is_actionable:
-            try:
-                clinical_summary = await run_in_threadpool(
-                    groq_service.generate_clinical_summary,
-                    prediction,
-                    patient_metadata=patient_meta if patient_meta else None,
-                    # The badge the patient sees, not the class-level risk.
-                    triage_zone=v2_risk_level,
-                    triage_label=v2_risk_label,
-                )
-                prediction.clinical_summary = clinical_summary
-            except Exception:
-                clinical_summary = None
-        else:
-            clinical_summary = (
-                "This image was inconclusive and no lesion type was assigned. "
-                "Please retake the photo in focus with the lesion filling the frame and "
-                "have any persistent, changing, bleeding, or suspicious lesion examined "
-                "by a dermatologist."
+    if not prediction.is_actionable:
+        # An abstention carries the same guidance whether or not a summary was
+        # requested: the result page and the PDF report both print this text,
+        # so it must never be missing.
+        clinical_summary = ABSTENTION_GUIDANCE
+    elif generate_summary:
+        try:
+            clinical_summary = await run_in_threadpool(
+                groq_service.generate_clinical_summary,
+                prediction,
+                patient_metadata=patient_meta if patient_meta else None,
+                # The badge the patient sees, not the class-level risk.
+                triage_zone=v2_risk_level,
+                triage_label=v2_risk_label,
             )
+            prediction.clinical_summary = clinical_summary
+        except Exception:
+            clinical_summary = None
 
     # 3. Base64 encode occlusion-sensitivity heatmap
     heatmap_b64 = None

@@ -2,7 +2,7 @@
 import { report } from "../api.js";
 import { getScan } from "../state.js";
 import { navigate } from "../router.js";
-import { CLASS_MEANING, CLASS_PLAIN, TIER, setStatus, surety } from "../ui.js";
+import { ABSTAIN, CLASS_MEANING, CLASS_PLAIN, TIER, setStatus, surety } from "../ui.js";
 
 export const className = "";
 
@@ -16,7 +16,10 @@ export function render(root) {
   }
 
   const result = scan.result || {};
-  const tier = TIER[result.risk_level] || TIER.yellow;
+  // An abstention is not a prediction. The page says so in the same words the
+  // report uses, instead of naming a class the model did not stand behind.
+  const abstained = result.is_actionable === false;
+  const tier = abstained ? ABSTAIN : TIER[result.risk_level] || TIER.yellow;
   const plain = CLASS_PLAIN[result.predicted_class] || result.class_name || "this lesion";
 
   root.innerHTML = `
@@ -37,8 +40,9 @@ export function render(root) {
 
   root.querySelector("#tier-heading").textContent = tier.heading;
   root.querySelector("#tier-swatch").style.background = tier.swatch;
-  root.querySelector("#result-sub").textContent =
-    "Most likely: " + plain + ". " + surety(result.confidence || 0);
+  root.querySelector("#result-sub").textContent = abstained
+    ? ABSTAIN.sub
+    : "Most likely: " + plain + ". " + surety(result.confidence || 0);
 
   if (scan.photo) {
     const photo = root.querySelector("#result-photo");
@@ -57,10 +61,12 @@ export function render(root) {
   heading.textContent = "What this means";
   heading.setAttribute("data-reveal", "");
   meaning.appendChild(heading);
-  const lines = CLASS_MEANING[result.predicted_class] || [
-    "The model could not describe this lesion in plain terms.",
-    "A dermatologist should look at it.",
-  ];
+  const lines = abstained
+    ? ABSTAIN.meaning
+    : CLASS_MEANING[result.predicted_class] || [
+        "The model could not describe this lesion in plain terms.",
+        "A dermatologist should look at it.",
+      ];
   lines.forEach((line) => {
     const p = document.createElement("p");
     p.textContent = line;

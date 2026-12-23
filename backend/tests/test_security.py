@@ -165,8 +165,13 @@ def test_cors_origin_regex_and_feedback_rate_limit(client):
     settings = get_settings()
     assert "*" not in settings.ALLOWED_ORIGINS
     pattern = re.compile(settings.ALLOWED_ORIGIN_REGEX)
-    assert pattern.match("https://ai-derm-assistant-git-main-ashhal-kaleem1.vercel.app")
+    # Project-prefix aliases only, with a placeholder hash: the repo never names
+    # a real deployment URL, because the production origin comes from the env var.
+    assert pattern.match("https://frontend-tan-three-abc123xyz.vercel.app")
+    assert pattern.match("https://frontend-abc123xyz-ashhal-kaleem1.vercel.app")
+    assert pattern.match("https://frontend-git-main-ashhal-kaleem1.vercel.app")
     assert not pattern.match("https://evil-site.vercel.app")
+    assert not pattern.match("https://frontend-tan-three-abc123xyz.vercel.app.evil.example")
 
     orig_limit = settings.RATE_LIMIT_PER_MINUTE
     rate_limiter.reset()

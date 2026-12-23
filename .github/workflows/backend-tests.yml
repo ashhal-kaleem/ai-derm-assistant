@@ -63,8 +63,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Lint frontend
-        run: npm run lint
+      # No linter step: the frontend is plain ES modules with no linter configured
+      # (package.json defines only build and serve), so `npm run lint` could only
+      # ever fail. Adding one is a separate change, not something to fake here.
 
       - name: Build frontend
         run: npm run build

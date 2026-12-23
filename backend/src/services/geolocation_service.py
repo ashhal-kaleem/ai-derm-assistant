@@ -38,8 +38,12 @@ FILL_QUERY_LIMIT = 30
 OVERPASS_SERVER_TIMEOUT = 25  # sent inside the query as [timeout:]
 MIRROR_TIMEOUT_SECONDS = 30.0  # per HTTP attempt, above the measured 7 s answer
 SEARCH_DEADLINE_SECONDS = 40.0  # whole search, both mirrors and the retry included
-PRIMARY_ATTEMPTS = 2  # the primary gets one retry with backoff
-RETRY_BACKOFF_SECONDS = 1.2
+# The primary answers 502 "at capacity" in 0.5 s when it is loaded, and answers
+# the same query in 0.5 s when it is not, so a short retry ladder is cheap and
+# catches a good window: measured on 2026-12-23, a 50 km Nagpur query succeeded
+# on the first try once and returned 502 on the next three.
+PRIMARY_ATTEMPTS = 4
+RETRY_BACKOFF_SECONDS = 0.6
 
 # India, as a bounding box: simple and fast, and a border coordinate that runs
 # both sources costs nothing but a second lookup. Chosen over a country lookup

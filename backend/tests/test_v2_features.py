@@ -124,17 +124,16 @@ def test_nearby_clinics_endpoint(monkeypatch):
         "search_clinics",
         lambda self, lat, lon, radius_km=10.0, deadline=None: mock_clinics,
     )
-    response = client.get("/clinics?lat=31.5204&lon=74.3587")
+    # London: no bundle covers it, so this exercises the live-only path. A
+    # bundled country answers from its snapshot before the live tier is asked.
+    response = client.get("/clinics?lat=51.5074&lon=-0.1278")
     assert response.status_code == 200
     data = response.json()
     assert "clinics" in data
-    # The live answer comes first; inside a bundled country the Pakistan
-    # snapshot tops a thin answer up to MAX_RESULTS rows.
+    assert len(data["clinics"]) == 1
     assert data["clinics"][0]["name"] == "St. John Skin Clinic"
     assert data["clinics"][0]["distance_km"] == 1.2
     assert "directions_url" in data["clinics"][0]
-    assert len(data["clinics"]) <= 12
-    assert all("name" in row for row in data["clinics"])
 
 
 def test_backup_script_fails_closed_without_credentials(monkeypatch):

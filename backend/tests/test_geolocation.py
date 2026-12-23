@@ -400,3 +400,38 @@ def test_the_border_decides_which_bundle_covers_a_point():
     assert clinic_dataset.for_point(31.6340, 74.8723).country == "in"   # Amritsar
     assert clinic_dataset.for_point(21.1498134, 79.0820556).country == "in"  # Nagpur
     assert clinic_dataset.for_point(51.5074, -0.1278) is None           # London
+
+
+def test_a_covered_point_answers_from_the_bundle_without_asking_the_live_tier(monkeypatch):
+    """Snapshot first: a bundled city must not wait on Overpass at all."""
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("a bundled point with snapshot rows must not touch the live tier")
+
+    monkeypatch.setattr(GeolocationService, "search_clinics", must_not_run)
+    result = GeolocationService().search(31.5204, 74.3587, 50)
+    assert result.source == geo.SOURCE_SNAPSHOT
+    assert result.snapshot
+    assert result.attribution.startswith("© OpenStreetMap")
+    assert result.radius_km == 50.0
+    assert result.clinics
+
+
+def test_a_covered_point_with_an_empty_bundle_falls_to_the_live_tier(monkeypatch):
+    """The bundle answers first, but an empty bundle must not end the search."""
+    from src.services import clinic_dataset
+
+    class _EmptyBundle:
+        snapshot = "2026-12-23"
+        attribution = "© OpenStreetMap contributors, ODbL 1.0"
+
+        def search(self, lat, lon, radius_km, limit):
+            return []
+
+    monkeypatch.setattr(clinic_dataset, "for_point", lambda lat, lon: _EmptyBundle())
+    monkeypatch.setattr(
+        GeolocationService, "search_clinics",
+        lambda self, **kw: [_clinic("Live Skin Clinic", 31.52, 74.35, 1.5)],
+    )
+    result = GeolocationService().search(31.5204, 74.3587, 50)
+    assert result.source == geo.SOURCE_LIVE
+    assert [c["name"] for c in result.clinics] == ["Live Skin Clinic"]

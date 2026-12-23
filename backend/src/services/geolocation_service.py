@@ -94,13 +94,6 @@ LIVE_ATTRIBUTION = "© OpenStreetMap contributors, ODbL 1.0"
 EMPTY_MESSAGE = "No skin doctors found in this area."
 
 
-# The page asks for the widest radius the API allows, so there is no widening
-# ladder any more: one radius, one answer, and the page says which radius it was.
-# Inside India, an answer shorter than this is topped up from the bundled
-# snapshot so a thin live list does not hide the clinics it missed.
-SNAPSHOT_FILL_BELOW = MAX_RESULTS
-
-
 @dataclass
 class ClinicSearchResult:
     """Clinics plus where they came from."""
@@ -474,70 +467,6 @@ class GeolocationService:
                 kept.append(clinic)
         return kept
 
-    def _with_snapshot_fill(
-        self,
-        clinics: List[Dict[str, Any]],
-        source: str,
-        attribution: str,
-        radius_km: float,
-        lat: float,
-        lon: float,
-        radius: float,
-    ) -> ClinicSearchResult:
-        """Top a thin answer up from the bundled snapshot, inside its coverage.
-
-        A live source that knows five clinics at 50 km is not the whole area: the
-        snapshot holds the rest of the mapped ones. Nothing already answered is replaced; the
-        snapshot only adds what is missing, matched by name and coordinates, and
-        the added rows say where they came from.
-        """
-        dataset = clinic_dataset.for_point(lat, lon)
-        if len(clinics) >= SNAPSHOT_FILL_BELOW or dataset is None:
-            return ClinicSearchResult(
-                clinics=clinics, source=source, attribution=attribution, radius_km=radius_km
-            )
-        bundled = dataset.search(lat, lon, radius, MAX_RESULTS)
-        if not bundled:
-            return ClinicSearchResult(
-                clinics=clinics, source=source, attribution=attribution, radius_km=radius_km
-            )
-
-        # The two sources give the same clinic slightly different coordinates, so
-        # matching on name and an exact position leaves a duplicate. A row is the
-        # same clinic when the name matches and the two points are within 500 m.
-        def same(a, b):
-            if a["name"].strip().lower() != b["name"].strip().lower():
-                return False
-            return calculate_haversine_distance(a["lat"], a["lon"], b["lat"], b["lon"]) < 0.5
-
-        rows = list(clinics)
-        added = 0
-        for clinic in bundled:
-            if any(same(clinic, existing) for existing in rows):
-                continue
-            row = dict(clinic)
-            row["from_snapshot"] = True
-            rows.append(row)
-            added += 1
-        if not added:
-            return ClinicSearchResult(
-                clinics=clinics, source=source, attribution=attribution, radius_km=radius_km
-            )
-        rows = sorted(
-            self._dedup(rows),
-            key=lambda c: (
-                not (c["is_dermatology"] or c.get("category") == "Skin clinic"),
-                c["distance_km"],
-            ),
-        )[:MAX_RESULTS]
-        return ClinicSearchResult(
-            clinics=rows,
-            source=source,
-            attribution=attribution,
-            radius_km=radius,
-            snapshot=dataset.snapshot,
-        )
-
     def _live(
         self, lat: float, lon: float, radius_km: float, deadline: Optional[float] = None
     ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
@@ -579,46 +508,58 @@ class GeolocationService:
         return best, failure, used
 
     def search(self, lat: float, lon: float, radius_km: float = 25.0) -> ClinicSearchResult:
-        """One live source, plus the bundled India snapshot behind it.
+        """The bundled snapshot first where it covers the point, the live tier after.
 
-        The live OpenStreetMap tier answers first everywhere. Inside India a dated
-        snapshot sits behind it: it tops up a live answer shorter than 12 places
-        and answers when the live tier fails, so a public instance at capacity
-        does not empty the page. Outside India there is no snapshot, so the live
-        tier's empty answer is final and its failure is an outage, which the route
-        turns into a 503 with the reason.
+        A bundled country answers from its own snapshot: the lookup is in-process,
+        so a visitor in Pakistan or India waits microseconds instead of the live
+        tier's seconds. The live OpenStreetMap tier is asked only when the bundle
+        has nothing within the radius, so a covered city is fast and an uncovered
+        place still gets a live try. Outside every bundle the live tier is the only
+        source, so its empty answer is final there and its failure is an outage,
+        which the route turns into a 503 with the reason.
 
         One radius goes out per request (the page asks for the widest the API
         allows); there is no widening ladder, and the response says which radius
-        the list came from. The whole request shares one deadline, so a slow
-        public instance cannot spend the serverless function's limit.
+        the list came from. `CLINIC_BUDGET_SECONDS` bounds the live path, which is
+        the only part that waits on the network.
         """
         requested = min(max(1.0, float(radius_km)), 50.0)
         radii = [requested]
         deadline = time.monotonic() + CLINIC_BUDGET_SECONDS
 
-        live, live_failure, live_radius = self._live_ladder(lat, lon, radii, deadline)
-        if live:
-            return self._with_snapshot_fill(
-                live, SOURCE_LIVE, LIVE_ATTRIBUTION, live_radius, lat, lon, requested
-            )
-        # The snapshot is the cache behind the live tier: a dated copy, so it only
-        # speaks inside its coverage and only when the live tier gave no list.
         dataset = clinic_dataset.for_point(lat, lon)
         if dataset is not None:
-            for radius in radii:
-                bundled = self._dedup(dataset.search(lat, lon, radius, MAX_RESULTS))
-                if bundled:
-                    return ClinicSearchResult(
-                        clinics=bundled,
-                        source=SOURCE_SNAPSHOT,
-                        attribution=dataset.attribution,
-                        radius_km=radius,
-                        snapshot=dataset.snapshot,
-                    )
+            bundled = self._dedup(dataset.search(lat, lon, requested, MAX_RESULTS))
+            if bundled:
+                return ClinicSearchResult(
+                    clinics=bundled,
+                    source=SOURCE_SNAPSHOT,
+                    attribution=dataset.attribution,
+                    radius_km=requested,
+                    snapshot=dataset.snapshot,
+                )
+
+        live, live_failure, live_radius = self._live_ladder(lat, lon, radii, deadline)
+        if live:
+            return ClinicSearchResult(
+                clinics=live,
+                source=SOURCE_LIVE,
+                attribution=LIVE_ATTRIBUTION,
+                radius_km=live_radius,
+            )
         if live_failure:
             # Nothing could answer: an outage, not an area without skin doctors.
             raise ClinicSearchError("no source could answer", live_failure)
+        if dataset is not None:
+            # The bundle and the live tier both answered, and neither knows a skin
+            # clinic here. The dated bundle is the provenance worth showing.
+            return ClinicSearchResult(
+                clinics=[],
+                source=SOURCE_SNAPSHOT,
+                attribution=dataset.attribution,
+                radius_km=requested,
+                snapshot=dataset.snapshot,
+            )
         return ClinicSearchResult(
             clinics=[],
             source=SOURCE_LIVE,

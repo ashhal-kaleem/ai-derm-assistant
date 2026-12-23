@@ -37,7 +37,7 @@ FILL_QUERY_LIMIT = 30
 # cap turned a slow-but-working server into "runtime error: Query timed out"
 # and threw the results away, so the query allows 25 s and the client allows 30 s.
 OVERPASS_SERVER_TIMEOUT = 12  # sent inside the query as [timeout:]
-MIRROR_TIMEOUT_SECONDS = 14.0  # per HTTP attempt, above the measured 7 s answer
+MIRROR_TIMEOUT_SECONDS = 10.0  # per HTTP attempt, above the measured 7 s answer
 SEARCH_DEADLINE_SECONDS = 20.0  # whole search, both mirrors and the retry included
 # The primary answers 502 "at capacity" in 0.5 s when it is loaded, and answers
 # the same query in 0.5 s when it is not, so a short retry ladder is cheap and
@@ -210,11 +210,14 @@ class GeolocationService:
     # kumi.systems and private.coffee were dropped on 2026-12-23: both answer 200
     # with "runtime error: open64: 2 No such file or directory /opt/osm/db//osm3s_osm_base",
     # i.e. their database is missing, so they can never answer.
+    # Order matters under the deadline: mail.ru measured 7 s when the
+    # primary was at capacity; the others are last resorts that only get
+    # whatever time is left.
     OVERPASS_URLS = (
         "https://overpass-api.de/api/interpreter",
+        "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
         "https://overpass.kumi.systems/api/interpreter",
         "https://overpass.nchc.org.tw/api/interpreter",
-        "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
     )
 
     def __init__(self) -> None:

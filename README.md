@@ -165,7 +165,7 @@ and no key to configure.
 |---|---|
 | Live source | [OpenStreetMap Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API), dermatology tags first and then general practice / family clinic names, `around:radius,lat,lon` |
 | Licence | Data is OSM-derived: © OpenStreetMap contributors, ODbL 1.0, printed with every result |
-| Bundled snapshot | `backend/data/pakistan_health_facilities.json.gz`, a dated ODbL extract built from the HOT OSM Pakistan health-facilities export (2026-12-03). It tops up a live answer shorter than 12 places inside Pakistan and answers when the live tier fails there; `data_snapshot` carries the bundle's date |
+| Bundled snapshot | `backend/data/pakistan_health_facilities.json.gz`, an ODbL extract of OpenStreetMap pulled straight from the Overpass API for the whole country (extracted 2026-12-23). It tops up a live answer shorter than 12 places inside Pakistan and answers when the live tier fails there; `data_snapshot` carries the bundle's date |
 
 Pakistan is the only country that ships a bundle today, by the owner's decision
 on 2026-12-23; the builder keeps its recipe for other countries, so another one

@@ -1,20 +1,21 @@
-"""Build the bundled India skin-clinic dataset from the HOT OSM export.
+"""Build a bundled skin-clinic dataset from a HOT OSM health-facilities export.
 
-Source:   https://data.humdata.org/dataset/hotosm_ind_health_facilities
+One bundle per country, listed in COUNTRIES below. Sources:
+    https://data.humdata.org/dataset/hotosm_ind_health_facilities
+    https://data.humdata.org/dataset/hotosm_pak_health_facilities
 Licence:  Open Database License (ODbL-1.0), (c) OpenStreetMap contributors
-Snapshot: 2026-10-09 (export generated 2026-10-11 by oex 0.4.16)
 
 Usage:
-    python3 scripts/build_clinic_dataset.py /path/to/health_facilities.geojson \
-        [geoBoundaries-IND-ADM0_simplified.geojson]
+    python3 scripts/build_clinic_dataset.py --country ind \
+        /path/to/health_facilities.geojson [geoBoundaries-IND-ADM0_simplified.geojson]
 
-The second file is the country outline from geoBoundaries (gbOpen IND ADM0,
-the same boundary the HOT export was clipped to). It is simplified and stored in
-the output so a point can be tested against the real border instead of a
-rectangle that would also claim Lahore, Kathmandu and Dhaka.
+The second file is the country outline from geoBoundaries (gbOpen ADM0, the same
+boundary the HOT export was clipped to). It is simplified and stored in the
+output so a point can be tested against the real border instead of a rectangle
+that would also claim a neighbour's cities.
 
-Writes data/india_health_facilities.json.gz. Re-run it when the export is
-refreshed, then update SNAPSHOT below and the attribution in the README.
+Writes data/<country>_health_facilities.json.gz. Re-run it when the export is
+refreshed, then update the country's SNAPSHOT in COUNTRIES and the README.
 """
 import gzip
 import json
@@ -23,9 +24,27 @@ import re
 import sys
 from pathlib import Path
 
-SNAPSHOT = "2026-10-09"
 ATTRIBUTION = "© OpenStreetMap contributors, ODbL 1.0"
-OUT = Path(__file__).resolve().parent.parent / "data" / "india_health_facilities.json.gz"
+DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+
+# Which countries ship as a bundle. `snapshot` is the date of the export the
+# bundle was built from, and it travels in the API response.
+COUNTRIES = {
+    "ind": {
+        "code": "in",
+        "name": "India",
+        "snapshot": "2026-10-09",
+        "source": "https://data.humdata.org/dataset/hotosm_ind_health_facilities",
+        "out": "india_health_facilities.json.gz",
+    },
+    "pak": {
+        "code": "pk",
+        "name": "Pakistan",
+        "snapshot": "2026-12-03",
+        "source": "https://data.humdata.org/dataset/hotosm_pak_health_facilities",
+        "out": "pakistan_health_facilities.json.gz",
+    },
+}
 
 # Name words that mark a skin practice when the OSM tags say nothing. The eye
 # and laser-surgery false positives this lets in are a known cost of having no
@@ -132,7 +151,11 @@ def coverage_rings(path, min_area=0.02):
     return rings
 
 
-def main(path, boundary_path=None):
+def main(country: str, path, boundary_path=None):
+    if country not in COUNTRIES:
+        raise SystemExit(f"unknown country {country!r}; known: {', '.join(sorted(COUNTRIES))}")
+    config = COUNTRIES[country]
+    out = DATA_DIR / config["out"]
     data = json.loads(Path(path).read_text())
     derm, general = [], []
     for feature in data["features"]:
@@ -142,7 +165,7 @@ def main(path, boundary_path=None):
             continue
         lat, lon = point
         name = (props.get("name") or props.get("name_en") or props.get("name_latin")
-                or props.get("name_hi") or "").strip()
+                or props.get("name_hi") or props.get("name_ur") or "").strip()
         if not name:
             continue  # a clinic with no name cannot be shown or called
         healthcare = (props.get("healthcare") or "").strip().lower()
@@ -171,11 +194,12 @@ def main(path, boundary_path=None):
     derm.sort(key=lambda row: (row[5], row[1], row[2]))
     general.sort(key=lambda row: (row[1], row[2]))
     payload = {
-        "snapshot": SNAPSHOT,
+        "country": config["code"],
+        "snapshot": config["snapshot"],
         "coverage": coverage_rings(boundary_path) if boundary_path else None,
         "attribution": ATTRIBUTION,
         "license": "ODbL-1.0",
-        "source": "https://data.humdata.org/dataset/hotosm_ind_health_facilities",
+        "source": config["source"],
         # [name, lat, lon, address, category, match_rank] where rank 0 is tagged
         # or named for skin, and 1 is a "laser" name that may be an eye centre.
         "dermatology": derm,
@@ -183,8 +207,8 @@ def main(path, boundary_path=None):
         "general": general,
     }
     raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    with gzip.open(OUT, "wb", compresslevel=9) as handle:
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(out, "wb", compresslevel=9) as handle:
         handle.write(raw)
     if payload["coverage"]:
         print(f"coverage rings:    {len(payload['coverage'])} "
@@ -193,11 +217,28 @@ def main(path, boundary_path=None):
     print(f"dermatology tier:  {len(derm)}")
     print(f"general tier:      {len(general)}")
     print(f"raw json:          {len(raw)/1e6:.2f} MB")
-    print(f"gzipped:           {OUT.stat().st_size/1e6:.2f} MB -> {OUT}")
+    print(f"gzipped:           {out.stat().st_size/1e6:.2f} MB -> {out}")
 
 
 if __name__ == "__main__":
+    country = "ind"
+    positional = []
+    argv = sys.argv[1:]
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg == "--country":
+            country = argv[index + 1]
+            index += 2
+            continue
+        if arg.startswith("--country="):
+            country = arg.split("=", 1)[1]
+            index += 1
+            continue
+        positional.append(arg)
+        index += 1
     main(
-        sys.argv[1] if len(sys.argv) > 1 else "health_facilities.geojson",
-        sys.argv[2] if len(sys.argv) > 2 else None,
+        country,
+        positional[0] if positional else "health_facilities.geojson",
+        positional[1] if len(positional) > 1 else None,
     )

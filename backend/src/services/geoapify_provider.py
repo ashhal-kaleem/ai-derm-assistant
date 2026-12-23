@@ -22,6 +22,7 @@ information shown). The frontend renders both for this tier.
 
 import json
 import logging
+from concurrent.futures import ThreadPoolExecutor
 import re
 import time
 import urllib.error
@@ -38,7 +39,7 @@ DERM_CATEGORIES = "healthcare.clinic_or_praxis.dermatology"
 FILL_CATEGORIES = "healthcare.clinic_or_praxis,healthcare.hospital"
 # A dense-city dermatology query measured 15.9 s against Geoapify; at 8 s it
 # timed out, the search silently widened, and London came back as one clinic.
-TIMEOUT_SECONDS = 20.0
+TIMEOUT_SECONDS = 10.0  # parallel passes share this budget; see search()
 RETRY_AFTER_SECONDS = 1.2
 # Why a request failed, in the same vocabulary the Overpass tier uses.
 REASON_BUSY = "busy"
@@ -218,15 +219,12 @@ def search(lat: float, lon: float, radius_km: float, limit: int = 12) -> List[Di
     # whose category is a plain clinic. In Lahore the category passes know
     # almost nothing (the nearest hit was a dental centre 13 km away) while
     # OSM names the neighbourhood skin clinics plainly, so the name passes
-    # are what make "near me" true there. They run only while the list is
-    # still thin, to keep the credit cost of a full list at two requests.
-    passes = [("derm", _request(DERM_CATEGORIES, lat, lon, radius_m, limit, key))]
-    if len(passes[0][1]) < limit:
-        # A wide net, then name-filtered below: at limit=12 the nearest
-        # general clinics fill the page and the skin clinic just past them
-        # never appears, which reads as "nothing near me" in a dense city.
-        passes.append(("fill", _request(FILL_CATEGORIES, lat, lon, radius_m, 50, key)))
-
+    # are what make "near me" true there.
+    #
+    # Latency budget: the passes after "derm" run in parallel, so one search
+    # costs about two request latencies, not four. Sequential passes plus
+    # the widening ladder plus Overpass blew the 60 s function limit live
+    # (FUNCTION_INVOCATION_TIMEOUT, 2026-12-23) - do not re-serialise this.
     def collect(kind: str, features: List[Dict[str, Any]]) -> None:
         for feature in features:
             clinic = _clinic(feature, lat, lon)
@@ -253,13 +251,17 @@ def search(lat: float, lon: float, radius_km: float, limit: int = 12) -> List[Di
             seen.add(key_tuple)
             clinics.append(clinic)
 
-    for kind, features in passes:
-        collect(kind, features)
+    collect("derm", _request(DERM_CATEGORIES, lat, lon, radius_m, limit, key))
     if len(clinics) < 5:
-        for word in ("skin", "derma"):
-            collect("name", _request("healthcare", lat, lon, radius_m, 20, key, name=word))
-            if len(clinics) >= limit:
-                break
+        jobs = [
+            ("fill", lambda: _request(FILL_CATEGORIES, lat, lon, radius_m, 30, key)),
+            ("name", lambda: _request("healthcare", lat, lon, radius_m, 20, key, name="skin")),
+            ("name", lambda: _request("healthcare", lat, lon, radius_m, 20, key, name="derma")),
+        ]
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            futures = [(kind, pool.submit(job)) for kind, job in jobs]
+            for kind, future in futures:
+                collect(kind, future.result())
 
     clinics.sort(key=lambda c: (
         not (c["is_dermatology"] or c["category"] == "Skin clinic"),

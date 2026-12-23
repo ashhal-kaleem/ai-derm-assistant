@@ -630,16 +630,23 @@ def test_route_marks_a_snapshot_answer(monkeypatch):
     assert len(body["clinics"]) >= 5
 
 
-def test_a_sparse_neighbourhood_answer_is_widened(monkeypatch):
-    # Area-specific search starts at 10 km; two clinics there is a thin list,
-    # so the ladder widens and the fuller 25 km answer is returned.
+def test_a_sparse_neighbourhood_answer_stands_and_is_topped_up(monkeypatch):
+    # Two clinics at 10 km: the neighbourhood answer stands (re-running
+    # every Geoapify pass at 25/50 km timed the function out live), and the
+    # live tier is asked to top the thin list up instead.
+    asked = []
     _with_geoapify(monkeypatch, {
         10.0: [_clinic("Near A", *LONDON, 1.0), _clinic("Near B", *LONDON, 2.0)],
         25.0: [_clinic(f"Clinic {i}", *LONDON, float(i)) for i in range(6)],
     })
+    orig = GeolocationService.search_clinics
+    def live(self, lat, lon, radius_km):
+        asked.append(radius_km)
+        return [_clinic("Live C", *LONDON, 3.0)]
+    monkeypatch.setattr(GeolocationService, "search_clinics", live)
     result = GeolocationService().search(*LONDON, 10)
-    assert result.radius_km == 25.0
-    assert len(result.clinics) == 6
+    assert [c["name"] for c in result.clinics] == ["Near A", "Near B", "Live C"]
+    assert asked and asked[0] == 10.0
 
 
 def test_a_full_neighbourhood_answer_is_not_widened(monkeypatch):

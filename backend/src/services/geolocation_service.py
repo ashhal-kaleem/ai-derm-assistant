@@ -36,14 +36,14 @@ FILL_QUERY_LIMIT = 30
 # a busy server answers 502 "at capacity" in 0.5 s instead. The old 8 s query
 # cap turned a slow-but-working server into "runtime error: Query timed out"
 # and threw the results away, so the query allows 25 s and the client allows 30 s.
-OVERPASS_SERVER_TIMEOUT = 25  # sent inside the query as [timeout:]
-MIRROR_TIMEOUT_SECONDS = 30.0  # per HTTP attempt, above the measured 7 s answer
-SEARCH_DEADLINE_SECONDS = 40.0  # whole search, both mirrors and the retry included
+OVERPASS_SERVER_TIMEOUT = 12  # sent inside the query as [timeout:]
+MIRROR_TIMEOUT_SECONDS = 14.0  # per HTTP attempt, above the measured 7 s answer
+SEARCH_DEADLINE_SECONDS = 20.0  # whole search, both mirrors and the retry included
 # The primary answers 502 "at capacity" in 0.5 s when it is loaded, and answers
 # the same query in 0.5 s when it is not, so a short retry ladder is cheap and
 # catches a good window: measured on 2026-12-23, a 50 km Nagpur query succeeded
 # on the first try once and returned 502 on the next three.
-PRIMARY_ATTEMPTS = 4
+PRIMARY_ATTEMPTS = 3
 RETRY_BACKOFF_SECONDS = 0.6
 
 # India, as a bounding box: simple and fast, and a border coordinate that runs
@@ -407,8 +407,10 @@ class GeolocationService:
                     attribution=geoapify_provider.ATTRIBUTION,
                     radius_km=radius,
                 )
-                if len(clinics) >= MIN_RESULTS_BEFORE_WIDENING:
-                    return best
+                # Any neighbourhood answer stands; the live tier tops a
+                # thin list up. Widening here re-ran every pass at 25 and
+                # 50 km and timed the function out.
+                return best
         if best is not None:
             return best
         return ClinicSearchResult(
@@ -445,6 +447,10 @@ class GeolocationService:
             elif best:
                 # A wider query failed but the neighbourhood answer stands.
                 return best, None, used
+            elif failure:
+                # The mirrors could not answer at this radius; asking them
+                # a heavier 50 km question only burns the deadline.
+                return best, failure, radius
         return best, failure, used
 
     def search(self, lat: float, lon: float, radius_km: float = 25.0) -> ClinicSearchResult:
@@ -580,7 +586,7 @@ class GeolocationService:
         seen: Set[Tuple[str, float, float]] = set()
         places = self._collect(self._query(self._build_dermatology_query(lat, lon, radius_m)), lat, lon, seen)
 
-        if len(places) < MAX_RESULTS:
+        if len(places) < MIN_RESULTS_BEFORE_WIDENING:
             try:
                 fill = self._collect(self._query(self._build_fill_query(lat, lon, radius_m)), lat, lon, seen)
                 places.extend(fill)

@@ -65,8 +65,17 @@ def _patch(monkeypatch, features_by_call):
 
     def fake_urlopen(url, timeout=None):
         calls.append(url)
-        idx = len(calls) - 1
-        feats = features_by_call[idx] if idx < len(features_by_call) else []
+        # Fill/name passes run in parallel, so route by the request itself:
+        # dermatology category -> first list, fill categories -> second,
+        # name searches -> empty unless a test patches _request directly.
+        if "name=" in url:
+            feats = []
+        elif "dermatology" in url:
+            feats = features_by_call[0]
+        elif len(features_by_call) > 1:
+            feats = features_by_call[1]
+        else:
+            feats = []
         return _FakeResponse({"type": "FeatureCollection", "features": feats})
 
     monkeypatch.setattr(geoapify.urllib.request, "urlopen", fake_urlopen)
@@ -103,7 +112,7 @@ def test_request_uses_documented_parameters(monkeypatch):
     assert "limit=12" in first
     assert "apiKey=test-key-123" in first
     # The fill request asks for the wider healthcare set.
-    assert "categories=healthcare.clinic_or_praxis%2Chealthcare.hospital" in calls[1]
+    assert any("categories=healthcare.clinic_or_praxis%2Chealthcare.hospital" in c for c in calls)
 
 
 def test_response_maps_onto_clinic_items(monkeypatch):

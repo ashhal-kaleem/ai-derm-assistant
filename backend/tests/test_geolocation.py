@@ -1,5 +1,6 @@
 import io
 import json
+import time
 import urllib.error
 
 import pytest
@@ -11,7 +12,7 @@ from src.services.geolocation_service import ClinicSearchError, GeolocationServi
 
 def _fake(elements):
     svc = GeolocationService()
-    svc._query = lambda q: {"elements": elements}
+    svc._query = lambda q, *a, **k: {"elements": elements}
     return svc
 
 
@@ -83,7 +84,7 @@ def test_in_memory_clinic_cache():
     query_count = 0
     svc = GeolocationService()
 
-    def counting_query(q):
+    def counting_query(q, deadline=None):
         nonlocal query_count
         query_count += 1
         return {"elements": [
@@ -198,7 +199,7 @@ def test_fill_query_skipped_when_dermatologists_fill_the_list():
     svc = GeolocationService()
     calls = []
 
-    def fake_query(query):
+    def fake_query(query, deadline=None):
         calls.append(query)
         return {"elements": [
             {
@@ -220,7 +221,7 @@ def test_fill_failure_keeps_dermatology_results():
     svc = GeolocationService()
     calls = {"n": 0}
 
-    def fake_query(query):
+    def fake_query(query, deadline=None):
         calls["n"] += 1
         if calls["n"] == 1:
             return {"elements": [
@@ -269,7 +270,7 @@ class _Key:
 def _with_geoapify(monkeypatch, results_by_radius):
     monkeypatch.setattr(geoapify, "get_settings", lambda: _Key())
 
-    def fake_search(lat, lon, radius, limit):
+    def fake_search(lat, lon, radius, limit, deadline=None):
         return list(results_by_radius.get(radius, []))
 
     monkeypatch.setattr(geoapify, "search", fake_search)
@@ -299,7 +300,7 @@ def test_the_requested_radius_is_the_only_one_searched(monkeypatch):
     ladder: one radius goes out and the answer says which radius it was."""
     asked = []
 
-    def fake_search(lat, lon, radius, limit):
+    def fake_search(lat, lon, radius, limit, deadline=None):
         asked.append(radius)
         return [_clinic("Far Skin Clinic", 21.2, 79.2, 20.0)] if radius == 25.0 else []
 
@@ -319,7 +320,7 @@ def test_an_empty_geoapify_answer_is_confirmed_against_overpass(monkeypatch):
     _with_geoapify(monkeypatch, {})
     asked = []
 
-    def live_tier(self, lat, lon, radius_km):
+    def live_tier(self, lat, lon, radius_km, deadline=None):
         asked.append(radius_km)
         return []
 
@@ -388,7 +389,7 @@ def test_overpass_runs_when_geoapify_cannot_answer(monkeypatch):
 
     monkeypatch.setattr(geoapify, "search", boom)
     svc = GeolocationService()
-    monkeypatch.setattr(svc, "_query", lambda q: {"elements": []})
+    monkeypatch.setattr(svc, "_query", lambda q, *a, **k: {"elements": []})
     result = svc.search(*BERLIN, 25)
     assert result.source == geo.SOURCE_LIVE
     assert result.radius_km == 25.0
@@ -400,13 +401,13 @@ def test_a_failed_call_is_not_widened_past(monkeypatch):
     monkeypatch.setattr(geoapify, "get_settings", lambda: _Key())
     asked = []
 
-    def failing(lat, lon, radius, limit):
+    def failing(lat, lon, radius, limit, deadline=None):
         asked.append(radius)
         raise geoapify.GeoapifyError("timed out", "busy")
 
     monkeypatch.setattr(geoapify, "search", failing)
     svc = GeolocationService()
-    monkeypatch.setattr(svc, "_query", lambda q: {"elements": []})
+    monkeypatch.setattr(svc, "_query", lambda q, *a, **k: {"elements": []})
     result = svc.search(*BERLIN, 25)
     assert asked == [25.0], "a failure must not be widened past"
     assert result.source == geo.SOURCE_LIVE
@@ -658,7 +659,7 @@ def test_a_sparse_neighbourhood_answer_stands_and_is_topped_up(monkeypatch):
         10.0: [_clinic("Near A", *LONDON, 1.0), _clinic("Near B", *LONDON, 2.0)],
         25.0: [_clinic(f"Clinic {i}", *LONDON, float(i)) for i in range(6)],
     })
-    def live(self, lat, lon, radius_km):
+    def live(self, lat, lon, radius_km, deadline=None):
         asked.append(radius_km)
         return [_clinic("Live C", *LONDON, 3.0)]
     monkeypatch.setattr(GeolocationService, "search_clinics", live)
@@ -670,7 +671,7 @@ def test_a_sparse_neighbourhood_answer_stands_and_is_topped_up(monkeypatch):
 def test_a_full_neighbourhood_answer_is_not_widened(monkeypatch):
     asked = []
 
-    def fake_search(lat, lon, radius, limit):
+    def fake_search(lat, lon, radius, limit, deadline=None):
         asked.append(radius)
         return [_clinic(f"Clinic {i}", *LONDON, float(i)) for i in range(6)]
 
@@ -824,12 +825,79 @@ def test_an_open_circuit_falls_through_to_the_snapshot(monkeypatch):
     _reset_circuit()
 
 
-def test_the_live_tier_budget_is_short():
-    """45-52 s cold pages came from a 20 s deadline plus retries; the budget is
-    now measured against a 0.5 s healthy answer."""
-    assert geo.SEARCH_DEADLINE_SECONDS <= 12.0
-    assert geo.MIRROR_TIMEOUT_SECONDS <= 6.0
+def test_the_clinic_request_is_budgeted_as_a_whole():
+    """Measured on the deployment 2026-12-23: Geoapify answers a European query
+    in 9.5-15.4 s and the surviving live mirror took 10.6 s, so each tier gets a
+    share of one bounded request instead of running until the function limit.
+    45-52 s cold pages came from an unbounded 20 s deadline plus retries."""
+    assert geo.CLINIC_BUDGET_SECONDS <= 40.0, "well inside the 60 s function limit"
+    assert geo.GEOAPIFY_TIER_SECONDS + geo.SEARCH_DEADLINE_SECONDS <= geo.CLINIC_BUDGET_SECONDS
+    assert geo.MIRROR_TIMEOUT_SECONDS >= 10.0, "the only surviving mirror answered in 10.6 s"
+    assert geo.MIRROR_TIMEOUT_SECONDS <= geo.SEARCH_DEADLINE_SECONDS
     assert 30.0 <= geo.CIRCUIT_OPEN_SECONDS <= 300.0
+
+
+def test_a_dead_overpass_mirror_is_not_listed():
+    """kumi.systems answers 200 with an HTML error page (its database is gone) and
+    nchc.org.tw no longer resolves; a listed dead mirror only costs a timeout."""
+    hosts = " ".join(geo.GeolocationService.OVERPASS_URLS)
+    for dead in ("kumi.systems", "nchc.org.tw", "private.coffee"):
+        assert dead not in hosts
+    assert hosts.startswith("https://overpass-api.de"), "the primary stays first"
+
+
+def test_an_unconfigured_geoapify_is_logged(monkeypatch, caplog):
+    """Without GEOAPIFY_API_KEY the worldwide tier is skipped: that used to
+    return None silently, so a misconfigured deployment looked like a world
+    with no clinics in it."""
+    monkeypatch.setattr(geoapify, "is_configured", lambda: False)
+    with caplog.at_level("WARNING", logger="dermassist.geolocation"):
+        assert GeolocationService()._geoapify_ladder(*LONDON, [25.0]) is None
+    assert any("GEOAPIFY_API_KEY" in record.getMessage() for record in caplog.records)
+
+
+def test_the_worldwide_tier_gets_only_its_share_of_the_request(monkeypatch):
+    """A slow Geoapify must not be handed the whole clinic budget."""
+    seen = {}
+
+    def fake_search(lat, lon, radius, limit, deadline=None):
+        seen["deadline"] = deadline
+        return []
+
+    monkeypatch.setattr(geoapify, "get_settings", lambda: _Key())
+    monkeypatch.setattr(geoapify, "search", fake_search)
+    monkeypatch.setattr(GeolocationService, "search_clinics", lambda self, **kw: [])
+    started = time.monotonic()
+    GeolocationService().search(*LONDON, 25)
+    assert seen["deadline"] is not None
+    assert seen["deadline"] - started <= geo.GEOAPIFY_TIER_SECONDS + 0.5
+
+
+def test_an_expired_budget_stops_the_live_tier_without_a_request(monkeypatch):
+    _reset_circuit()
+    svc = GeolocationService()
+
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("an expired budget must not touch the network")
+
+    monkeypatch.setattr(svc, "_post", must_not_run)
+    with pytest.raises(ClinicSearchError):
+        svc.search_clinics(21.1498134, 79.0820556, 50, deadline=time.monotonic() - 1)
+    _reset_circuit()
+
+
+def test_a_sparse_geoapify_answer_survives_a_dead_live_tier(monkeypatch):
+    """Lahore: Geoapify knows a couple of clinics while Overpass is down. A
+    usable answer must be returned, not turned into a 503."""
+    _with_geoapify(monkeypatch, {25.0: [_clinic("Far Skin Expo", *LONDON, 20.9)]})
+
+    def down(self, **kw):
+        raise ClinicSearchError("all Overpass mirrors failed", geo.REASON_BUSY)
+
+    monkeypatch.setattr(GeolocationService, "search_clinics", down)
+    result = GeolocationService().search(*LONDON, 25)
+    assert [c["name"] for c in result.clinics] == ["Far Skin Expo"]
+    assert result.unconfirmed is None
 
 
 def test_the_page_says_which_stage_it_is_at():

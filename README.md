@@ -75,7 +75,7 @@ FastAPI backend (Vercel serverless, Python 3.12)
   ├─ ONNX Runtime inference (v3 ensemble / compact INT8 / remote worker)
   ├─ Groq educational summary (static knowledge-card fallback)
   ├─ Supabase Auth + Postgres + Storage (scan history)
-  ├─ OpenStreetMap Overpass clinic search (cached)
+  ├─ Clinic search: Geoapify + OpenStreetMap Overpass, plus a bundled India snapshot (cached)
   └─ ReportLab PDF report generation
 ```
 
@@ -101,7 +101,7 @@ headers, and request-id access logs that never log bodies or query strings.
 | `POST /clinical-summary` | Plain-language educational summary for a result |
 | `POST /report` | PDF report for a result |
 | `GET/POST /history`, `GET /history/lesions`, `GET /history/{lesion_id}` | Longitudinal lesion history (Supabase Auth) |
-| `GET /clinics` | Nearby dermatology clinics from Geoapify, with OpenStreetMap Overpass as the last resort |
+| `GET /clinics` | Nearby dermatology clinics: OpenStreetMap Overpass first inside India, Geoapify first elsewhere, a bundled India snapshot as the last resort |
 | `POST /feedback`, `GET /feedback/summary` | Result feedback; summary is admin-only |
 
 ## Run it locally
@@ -157,8 +157,10 @@ from the Vercel project.
 
 ## Clinic data
 
-`/clinics` answers from Geoapify's Places API, with OpenStreetMap Overpass as the
-last resort. There is no bundled dataset in the repository.
+`/clinics` answers from two live sources and one bundled snapshot. Inside India
+the live OpenStreetMap tier goes first, because that is where the Indian
+dermatology data lives; outside India Geoapify goes first, because its coverage
+is better there.
 
 | | |
 |---|---|
@@ -166,11 +168,20 @@ last resort. There is no bundled dataset in the repository.
 | Key | `GEOAPIFY_API_KEY`, production only. Free plan: 3,000 credits a day, one credit per 20 places returned |
 | Licence | Data is OSM-derived: © OpenStreetMap contributors, ODbL 1.0, printed with every result |
 | Attribution | The page prints the OSM attribution and a follow link to Geoapify, which its free plan requires |
-| Last resort | OpenStreetMap Overpass, used only when Geoapify cannot answer at all (unset key, HTTP error, quota), with the busy/broken distinction in `backend/src/services/geolocation_service.py` |
+| Live tier | OpenStreetMap Overpass, asked first inside India and merged in outside it whenever the Geoapify list is short, with the busy/broken distinction in `backend/src/services/geolocation_service.py` |
+| Bundled snapshot | `backend/data/india_health_facilities.json.gz`, a dated India extract that tops up a thin live answer inside India and answers when both live sources fail; `data_snapshot` carries its date |
 
-An empty Geoapify answer is a real answer: the source answered and knows of
-nothing within 50 km, so the page says so and no slow public query is spent
-confirming it. Overpass runs only when Geoapify could not answer.
+Neither live source is treated as final on its own. A Geoapify answer shorter
+than 12 places is merged with the Overpass tier instead of standing alone, and an
+empty Geoapify answer only becomes "nothing here" after the other source agrees
+with it; when that second source cannot answer, the response says the list is
+unconfirmed and carries the reason. The snapshot speaks last, and only inside its
+coverage.
+
+Both tiers share one 30-second budget for the whole request (Geoapify 16 s, the
+live tier 14 s), so a slow source cannot spend the serverless function's limit by
+itself; a pass that times out after another pass answered does not discard what
+was found. Inside India the snapshot tops a thin live list up to 12 rows.
 
 A place is badged a dermatologist only when Geoapify's own category says
 dermatology. The fill tier, for slots the dermatologists leave, keeps only names
@@ -179,11 +190,12 @@ primary care, and drops eye, dental, homeopathy, Ayurveda, nursing home,
 endoscopy, laboratory, pharmacy and diagnostic names: an eye hospital is not a
 skin doctor, and a short honest list beats a long wrong one.
 
-Searches start at 25 km and widen to 50 when that is empty; the response carries
-the radius the results came from (`radius_km`). There is no radius control: every
-card shows its own distance, and the only thing the visitor chooses is the place,
-their own or a town typed into the field. A refused location or an empty result
-still leaves the map and the place field usable.
+One radius per request: the page asks for the widest the API allows (50 km), there
+is no widening ladder, and the response carries the radius the results came from
+(`radius_km`). There is no radius control: every card shows its own distance, and
+the only thing the visitor chooses is the place, their own or a town typed into
+the field. A refused location or an empty result still leaves the map and the
+place field usable.
 
 ## Limitations
 

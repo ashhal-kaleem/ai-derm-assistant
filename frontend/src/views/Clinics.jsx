@@ -2,12 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { clinics, geocode } from "../api.js";
 import { reveal } from "../motion.js";
 
-// One radius, chosen for the user: 10 km around the shared location or the
-// typed area, so the list is the visitor's own neighbourhood first. The API
-// widens to 25, then 50 km when that finds too little, and says which radius
-// answered. There is no radius control, because every card already shows its
-// own distance and the only thing worth choosing here is the place.
-// The API allows 50 km, and that is what the page asks for: one radius, no ladder.
+// One radius, chosen for the user: the widest the API allows, around the shared
+// location or the typed area. There is no radius control, because every card
+// already shows its own distance and the only thing worth choosing here is the
+// place. There is no widening ladder on the server either: one radius goes out,
+// and the answer says which radius it was (radius_km).
 const SEARCH_RADIUS_KM = 50;
 
 // Map geometry. Tiles come straight from OpenStreetMap: no key, no third-party

@@ -1,11 +1,17 @@
-"""Geolocation service: nearby dermatologists, Geoapify first and Overpass last.
+"""Geolocation service: nearby dermatologists from two live tiers and one snapshot.
 
-Geoapify is the places source: it covers the whole planet and its answers carry
-their own categories, so a dermatologist is one because the data says so. There
-is no bundled dataset: a snapshot of one country was a ceiling, not a source.
+Geoapify is the worldwide places source: its answers carry their own categories,
+so a dermatologist is one because the data says so. Inside India the live
+OpenStreetMap tier goes first, because that is where the Indian dermatology data
+lives; outside India Geoapify goes first.
 
-Overpass is the last resort. It is free and public, so it fails in ways that look
-alike from the outside: an instance at capacity answers 502, one with a broken
+There is a bundled dataset: a dated India snapshot
+(backend/data/india_health_facilities.json.gz). It tops up a thin live answer
+inside India and answers as the last resort when both live tiers fail, and it is
+never used outside its coverage.
+
+Overpass is free and public, so it fails in ways that look alike from the
+outside: an instance at capacity answers 502, one with a broken
 database answers 200 with an HTML error page, and one that is simply gone times
 out. This module keeps those apart, because the user-facing message and whether
 a retry is worth it depend on which one happened.
@@ -43,8 +49,18 @@ OVERPASS_SERVER_TIMEOUT = 12  # sent inside the query as [timeout:]
 # per-attempt timeout. 6 s per attempt and 12 s for the tier keeps a cold page
 # under about fifteen seconds, where the old 20 s deadline plus retries ran to
 # 45-52 s on a bad day.
-MIRROR_TIMEOUT_SECONDS = 6.0  # per HTTP attempt
-SEARCH_DEADLINE_SECONDS = 12.0  # whole live tier, both mirrors and the retry
+MIRROR_TIMEOUT_SECONDS = 11.0  # per HTTP attempt
+SEARCH_DEADLINE_SECONDS = 14.0  # whole live tier, both mirrors and the retry
+
+# The clinic request is bounded as a whole, so one slow tier cannot spend the
+# serverless function's 60 s limit by itself. Measured on the deployment
+# 2026-12-23: Geoapify answers a European query in 9.5-15.4 s and the live tier
+# needs up to 14 s, so 30 s lets both have their turn and still leaves the page
+# (65 s deadline) and the function (60 s) room. Before this, a slow worldwide
+# tier plus a slow live tier ran to 42 s and some requests ended in a 503 after
+# 24 s while a usable answer was still on its way.
+CLINIC_BUDGET_SECONDS = 30.0  # whole /clinics request, every tier
+GEOAPIFY_TIER_SECONDS = 16.0  # the worldwide tier's share of that budget
 
 # How long a failed live tier is skipped for. Measured on 2026-12-23: the bad
 # windows on overpass-api.de lasted 6+ minutes (15:06-15:12 UTC) and 7+ minutes
@@ -219,17 +235,18 @@ class GeolocationService:
 
     # Only global instances: a regional mirror (overpass.osm.ch) answers 200 with
     # zero elements for India, which is indistinguishable from a real empty answer.
-    # kumi.systems and private.coffee were dropped on 2026-12-23: both answer 200
-    # with "runtime error: open64: 2 No such file or directory /opt/osm/db//osm3s_osm_base",
-    # i.e. their database is missing, so they can never answer.
-    # Order matters under the deadline: mail.ru measured 7 s when the
-    # primary was at capacity; the others are last resorts that only get
-    # whatever time is left.
+    # Three mirrors are gone, measured again on 2026-12-23: kumi.systems answers
+    # 200 with an HTML error page ("runtime error: open64: 2 No such file or
+    # directory /opt/osm/db//osm3s_osm_base", its database is missing),
+    # nchc.org.tw no longer resolves in DNS, and private.coffee failed the same
+    # way as kumi.systems. A dead mirror can only cost a timeout, so none of them
+    # is listed: what is left is the primary and one global mirror.
+    # Order matters under the deadline: mail.ru measured 7-11 s when the
+    # primary was at capacity, so it is the only fallback and gets whatever
+    # time is left.
     OVERPASS_URLS = (
         "https://overpass-api.de/api/interpreter",
         "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
-        "https://overpass.kumi.systems/api/interpreter",
-        "https://overpass.nchc.org.tw/api/interpreter",
     )
 
     def __init__(self) -> None:
@@ -332,7 +349,7 @@ class GeolocationService:
                 GeolocationService._circuit_open_until = 0.0
                 logger.info("Overpass circuit closed: a mirror answered")
 
-    def _query(self, query: str) -> Dict[str, Any]:
+    def _query(self, query: str, deadline_override: Optional[float] = None) -> Dict[str, Any]:
         """Run one query across the mirrors, racing the first two.
 
         Sequential mirrors meant a busy primary (502 in 0.5 s, retried) plus
@@ -344,6 +361,10 @@ class GeolocationService:
 
         Raises ClinicSearchError carrying the most actionable failure reason
         when every attempt fails.
+
+        `deadline_override` is the clinic request's own deadline (on the
+        time.monotonic clock), so the live tier can never run past it even when
+        its own budget is larger.
         """
         if self.circuit_is_open():
             # A mirror failed minutes ago and nothing has answered since: do not
@@ -352,6 +373,8 @@ class GeolocationService:
             raise ClinicSearchError("overpass circuit open, skipping the live tier", REASON_BUSY)
 
         deadline = time.monotonic() + SEARCH_DEADLINE_SECONDS
+        if deadline_override is not None:
+            deadline = min(deadline, deadline_override)
         failures: List[_MirrorFailure] = []
         urls = list(self.OVERPASS_URLS)
         # Race the first two, then a primary retry (capacity windows open
@@ -546,20 +569,39 @@ class GeolocationService:
             snapshot=dataset.snapshot,
         )
 
-    def _geoapify_ladder(self, lat: float, lon: float, radii: List[float]) -> Optional[ClinicSearchResult]:
+    @staticmethod
+    def _tier_deadline(deadline: Optional[float], share_seconds: float) -> Optional[float]:
+        """When one tier has to stop: its share, never past the whole request."""
+        if deadline is None:
+            return None
+        return min(deadline, time.monotonic() + share_seconds)
+
+    def _geoapify_ladder(
+        self, lat: float, lon: float, radii: List[float], deadline: Optional[float] = None
+    ) -> Optional[ClinicSearchResult]:
         """Geoapify across the widening ladder.
 
         Returns None when it could not answer at all, and an empty result when it
         answered and knows of nothing. The two are different facts and the caller
-        treats them differently.
+        treats them differently. `deadline` bounds the whole request, so the
+        worldwide tier only ever gets its own share of it.
         """
         if not geoapify_provider.is_configured():
+            # Not an exception: the caller falls through to the live tier. It is
+            # logged, because a deployment missing GEOAPIFY_API_KEY used to look
+            # exactly like an area with no clinics anywhere in the world.
+            logger.warning(
+                "Geoapify is not configured (GEOAPIFY_API_KEY unset), so the worldwide clinic tier is skipped"
+            )
             return None
+        tier_deadline = self._tier_deadline(deadline, GEOAPIFY_TIER_SECONDS)
         best = None
         answered_empty = False
         for radius in radii:
             try:
-                clinics = geoapify_provider.search(lat, lon, radius, MAX_RESULTS)
+                clinics = geoapify_provider.search(
+                    lat, lon, radius, MAX_RESULTS, deadline=tier_deadline
+                )
             except geoapify_provider.GeoapifyError as exc:
                 logger.warning("Geoapify failed at %s km (%s): %s", radius, exc.reason, exc)
                 if best is not None:
@@ -597,15 +639,22 @@ class GeolocationService:
             radius_km=radii[-1],
         )
 
-    def _live(self, lat: float, lon: float, radius_km: float) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+    def _live(
+        self, lat: float, lon: float, radius_km: float, deadline: Optional[float] = None
+    ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
         """Overpass at one radius: the places it found, and why it failed if it did."""
         try:
-            return self.search_clinics(lat=lat, lon=lon, radius_km=radius_km), None
+            return (
+                self.search_clinics(lat=lat, lon=lon, radius_km=radius_km, deadline=deadline),
+                None,
+            )
         except ClinicSearchError as exc:
             logger.warning("Overpass could not answer (%s): %s", exc.reason, exc)
             return [], exc.reason
 
-    def _live_ladder(self, lat: float, lon: float, radii: List[float]) -> Tuple[List[Dict[str, Any]], Optional[str], float]:
+    def _live_ladder(
+        self, lat: float, lon: float, radii: List[float], deadline: Optional[float] = None
+    ) -> Tuple[List[Dict[str, Any]], Optional[str], float]:
         """Overpass from the neighbourhood radius outward.
 
         Asking a busy public instance for 50 km first is the heaviest query
@@ -616,7 +665,7 @@ class GeolocationService:
         failure: Optional[str] = None
         used = radii[-1]
         for radius in radii:
-            places, failure = self._live(lat, lon, radius)
+            places, failure = self._live(lat, lon, radius, deadline)
             if places:
                 best, used = places, radius
                 if len(places) >= MAX_RESULTS:
@@ -646,22 +695,26 @@ class GeolocationService:
         all the result says so with the reason, so a source outage never reads as
         "no skin doctors here".
 
-        The ladder is the requested radius and then 50 km, so a town with nothing
-        nearby still gets an answer, and the response says which radius it came
-        from.
+        One radius goes out per request (the page asks for the widest the API
+        allows); there is no widening ladder, and the response says which radius
+        the list came from. Every tier shares one request deadline, so a slow
+        source cannot spend the whole request on its own.
         """
         requested = min(max(1.0, float(radius_km)), 50.0)
         radii = [requested]
         widest = requested
         india = in_india(lat, lon)
+        # Every tier below shares this one deadline, so no single slow source
+        # can spend the serverless function's whole limit on its own.
+        deadline = time.monotonic() + CLINIC_BUDGET_SECONDS
 
         if india:
-            live, live_failure, live_radius = self._live_ladder(lat, lon, radii)
+            live, live_failure, live_radius = self._live_ladder(lat, lon, radii, deadline)
             if live:
                 return self._with_snapshot_fill(
                     live, SOURCE_LIVE, LIVE_ATTRIBUTION, live_radius, lat, lon, widest
                 )
-            geo = self._geoapify_ladder(lat, lon, radii)
+            geo = self._geoapify_ladder(lat, lon, radii, deadline)
             if geo and geo.clinics:
                 return self._with_snapshot_fill(
                     geo.clinics, SOURCE_GEOAPIFY, geoapify_provider.ATTRIBUTION,
@@ -694,14 +747,14 @@ class GeolocationService:
                 unconfirmed=live_failure,
             )
 
-        geo = self._geoapify_ladder(lat, lon, radii)
+        geo = self._geoapify_ladder(lat, lon, radii, deadline)
         if geo and len(geo.clinics) >= MAX_RESULTS:
             return geo
         # A sparse Geoapify answer is not the whole area: around Gulberg,
         # Lahore it knows two clinics 21 km away while OpenStreetMap knows
         # the neighbourhood ones. Ask the live tier too and merge, nearest
         # dermatologists first, instead of letting the thin list stand.
-        live, live_failure, live_radius = self._live_ladder(lat, lon, radii)
+        live, live_failure, live_radius = self._live_ladder(lat, lon, radii, deadline)
         if live:
             merged = {}
             for clinic in (geo.clinics if geo else []) + live:
@@ -745,12 +798,15 @@ class GeolocationService:
             unconfirmed=live_failure,
         )
 
-    def search_clinics(self, lat: float, lon: float, radius_km: float = 10.0) -> List[Dict[str, Any]]:
+    def search_clinics(
+        self, lat: float, lon: float, radius_km: float = 10.0, deadline: Optional[float] = None
+    ) -> List[Dict[str, Any]]:
         """Live Overpass search: up to MAX_RESULTS places, dermatology providers first.
 
         Raises ClinicSearchError when no mirror could answer the dermatology query.
         A failure of the optional fill query does not fail the search: a short list
-        of real dermatologists beats no list at all.
+        of real dermatologists beats no list at all. `deadline` is the clinic
+        request's deadline, so the mirrors stop when the request runs out of time.
         """
         radius_m = int(min(max(1.0, float(radius_km)), 50.0) * 1000)
         cache_key = (round(float(lat), 3), round(float(lon), 3), radius_m)
@@ -761,11 +817,15 @@ class GeolocationService:
                 return [dict(p) for p in hit[1]]
 
         seen: Set[Tuple[str, float, float]] = set()
-        places = self._collect(self._query(self._build_dermatology_query(lat, lon, radius_m)), lat, lon, seen)
+        places = self._collect(
+            self._query(self._build_dermatology_query(lat, lon, radius_m), deadline), lat, lon, seen
+        )
 
         if len(places) < MAX_RESULTS:
             try:
-                fill = self._collect(self._query(self._build_fill_query(lat, lon, radius_m)), lat, lon, seen)
+                fill = self._collect(
+                    self._query(self._build_fill_query(lat, lon, radius_m), deadline), lat, lon, seen
+                )
                 places.extend(fill)
             except ClinicSearchError as exc:
                 logger.warning("Clinic fill query failed (%s), returning dermatology results only", exc.reason)

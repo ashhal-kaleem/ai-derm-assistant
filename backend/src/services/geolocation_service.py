@@ -548,6 +548,26 @@ class GeolocationService:
                 radius_km=max(live_radius, geo.radius_km if geo else 0),
             )
         if geo and geo.clinics:
+            if len(geo.clinics) < MIN_RESULTS_BEFORE_WIDENING and geo.radius_km < 25.0:
+                # A thin neighbourhood list with the live tier down: one
+                # wider Geoapify pass, merged and distance-sorted, beats
+                # showing a single clinic for a whole city area. (Johar
+                # Town returned exactly one while Overpass was unreachable.)
+                wider = self._geoapify_ladder(lat, lon, [25.0])
+                if wider and wider.clinics:
+                    merged = {}
+                    for clinic in geo.clinics + wider.clinics:
+                        key = (clinic["name"].strip().lower(),
+                               round(clinic["lat"], 3), round(clinic["lon"], 3))
+                        merged.setdefault(key, clinic)
+                    geo.clinics = sorted(
+                        merged.values(),
+                        key=lambda c: (
+                            not (c["is_dermatology"] or c.get("category") == "Skin clinic"),
+                            c["distance_km"],
+                        ),
+                    )[:MAX_RESULTS]
+                    geo.radius_km = 25.0
             return geo
         if geo is None and live_failure:
             raise ClinicSearchError("no source could answer", live_failure)

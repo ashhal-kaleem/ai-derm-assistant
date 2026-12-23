@@ -24,22 +24,21 @@ def is_real_secret(value: Optional[str]) -> bool:
     return bool(v) and not v.startswith(_PLACEHOLDER_PREFIXES)
 
 
-# The frontend this API is deployed to serve. These are the stable project
-# domains, not per-deployment URLs: a hashed deployment hostname changes on
-# every push and must never be baked in here.
+# No deployed hostname lives in this file. The production origin comes from
+# ALLOWED_ORIGINS in the environment; the regex below covers this project's own
+# deployments and branch aliases by pattern, so a new deploy still matches
+# without anyone editing the repo.
 DEFAULT_ALLOWED_ORIGINS: tuple = (
-    "https://frontend-tan-three-d8gx6zp3k1.vercel.app",
-    "https://frontend-git-main-ashhal-kaleem1.vercel.app",
     "http://localhost:3000",
     "http://localhost:5173",
     "http://127.0.0.1:3000",
     "http://127.0.0.1:5173",
 )
 
-# The frontend project's branch and deployment aliases. Anchored, with no
-# wildcard that could match another project's or another team's domain.
+# Project prefix plus any deployment hash, then the team-scoped aliases Vercel
+# gives branch previews. Anchored, no wildcard, no literal deployment URL.
 DEFAULT_ALLOWED_ORIGIN_REGEX: str = (
-    r"^https://frontend-tan-three-d8gx6zp3k1\.vercel\.app$"
+    r"^https://frontend-tan-three-[a-z0-9]+\.vercel\.app$"
     r"|^https://frontend-[a-z0-9]+-ashhal-kaleem1\.vercel\.app$"
     r"|^https://frontend-git-[a-z0-9-]+-ashhal-kaleem1\.vercel\.app$"
 )

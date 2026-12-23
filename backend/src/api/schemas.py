@@ -127,6 +127,9 @@ class ClinicItem(BaseModel):
     category: Optional[str] = None
     is_dermatology: bool = False
     directions_url: str
+    # True when this row was added from the bundled OSM snapshot rather than the
+    # live source, so the page can say where that row came from.
+    from_snapshot: bool = False
 
 
 class GeocodeResponse(BaseModel):

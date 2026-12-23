@@ -92,12 +92,11 @@ LIVE_ATTRIBUTION = "© OpenStreetMap contributors, ODbL 1.0"
 EMPTY_MESSAGE = "No skin doctors found in this area."
 
 
-# An empty answer at the requested radius is widened before we tell anybody
-# there is nothing: a town with no record at 10 km often has one at 25.
-WIDEN_STEPS = (25.0, 50.0)
-# A neighbourhood-radius answer with fewer clinics than this is widened for a
-# fuller list; the near clinics still sort first by distance.
-MIN_RESULTS_BEFORE_WIDENING = 5
+# The page asks for the widest radius the API allows, so there is no widening
+# ladder any more: one radius, one answer, and the page says which radius it was.
+# Inside India, an answer shorter than this is topped up from the bundled
+# snapshot so a thin live list does not hide the clinics it missed.
+SNAPSHOT_FILL_BELOW = MAX_RESULTS
 
 
 @dataclass
@@ -387,6 +386,71 @@ class GeolocationService:
 
     # ------------------------------------------------------------------ public
 
+    def _with_snapshot_fill(
+        self,
+        clinics: List[Dict[str, Any]],
+        source: str,
+        attribution: str,
+        radius_km: float,
+        lat: float,
+        lon: float,
+        radius: float,
+    ) -> ClinicSearchResult:
+        """Top a thin answer up from the bundled snapshot, inside its coverage.
+
+        A live source that knows five clinics at 50 km is not the whole area:
+        Geoapify knows two where OpenStreetMap knows five, and the snapshot holds
+        the rest of the mapped ones. Nothing already answered is replaced; the
+        snapshot only adds what is missing, matched by name and coordinates, and
+        the added rows say where they came from.
+        """
+        if len(clinics) >= SNAPSHOT_FILL_BELOW or not clinic_dataset.covers(lat, lon):
+            return ClinicSearchResult(
+                clinics=clinics, source=source, attribution=attribution, radius_km=radius_km
+            )
+        dataset = clinic_dataset.get_dataset()
+        bundled = dataset.search(lat, lon, radius, MAX_RESULTS)
+        if not bundled:
+            return ClinicSearchResult(
+                clinics=clinics, source=source, attribution=attribution, radius_km=radius_km
+            )
+
+        # The two sources give the same clinic slightly different coordinates, so
+        # matching on name and an exact position leaves a duplicate. A row is the
+        # same clinic when the name matches and the two points are within 500 m.
+        def same(a, b):
+            if a["name"].strip().lower() != b["name"].strip().lower():
+                return False
+            return calculate_haversine_distance(a["lat"], a["lon"], b["lat"], b["lon"]) < 0.5
+
+        rows = list(clinics)
+        added = 0
+        for clinic in bundled:
+            if any(same(clinic, existing) for existing in rows):
+                continue
+            row = dict(clinic)
+            row["from_snapshot"] = True
+            rows.append(row)
+            added += 1
+        if not added:
+            return ClinicSearchResult(
+                clinics=clinics, source=source, attribution=attribution, radius_km=radius_km
+            )
+        rows = sorted(
+            rows,
+            key=lambda c: (
+                not (c["is_dermatology"] or c.get("category") == "Skin clinic"),
+                c["distance_km"],
+            ),
+        )[:MAX_RESULTS]
+        return ClinicSearchResult(
+            clinics=rows,
+            source=source,
+            attribution=attribution,
+            radius_km=radius,
+            snapshot=dataset.snapshot,
+        )
+
     def _geoapify_ladder(self, lat: float, lon: float, radii: List[float]) -> Optional[ClinicSearchResult]:
         """Geoapify across the widening ladder.
 
@@ -445,7 +509,7 @@ class GeolocationService:
             places, failure = self._live(lat, lon, radius)
             if places:
                 best, used = places, radius
-                if len(places) >= MIN_RESULTS_BEFORE_WIDENING:
+                if len(places) >= MAX_RESULTS:
                     return best, None, used
             elif best:
                 # A wider query failed but the neighbourhood answer stands.
@@ -477,22 +541,22 @@ class GeolocationService:
         from.
         """
         requested = min(max(1.0, float(radius_km)), 50.0)
-        radii = [requested] + [step for step in WIDEN_STEPS if step > requested]
-        widest = radii[-1]
+        radii = [requested]
+        widest = requested
         india = in_india(lat, lon)
 
         if india:
             live, live_failure, live_radius = self._live_ladder(lat, lon, radii)
             if live:
-                return ClinicSearchResult(
-                    clinics=live,
-                    source=SOURCE_LIVE,
-                    attribution=LIVE_ATTRIBUTION,
-                    radius_km=live_radius,
+                return self._with_snapshot_fill(
+                    live, SOURCE_LIVE, LIVE_ATTRIBUTION, live_radius, lat, lon, widest
                 )
             geo = self._geoapify_ladder(lat, lon, radii)
             if geo and geo.clinics:
-                return geo
+                return self._with_snapshot_fill(
+                    geo.clinics, SOURCE_GEOAPIFY, geoapify_provider.ATTRIBUTION,
+                    geo.radius_km, lat, lon, widest,
+                )
             # Both live sources have had their turn. The snapshot is the cache
             # behind them: it is a dated copy, so it only speaks when neither
             # live source could give a list.
@@ -521,7 +585,7 @@ class GeolocationService:
             )
 
         geo = self._geoapify_ladder(lat, lon, radii)
-        if geo and len(geo.clinics) >= MIN_RESULTS_BEFORE_WIDENING:
+        if geo and len(geo.clinics) >= MAX_RESULTS:
             return geo
         # A sparse Geoapify answer is not the whole area: around Gulberg,
         # Lahore it knows two clinics 21 km away while OpenStreetMap knows
@@ -548,26 +612,6 @@ class GeolocationService:
                 radius_km=max(live_radius, geo.radius_km if geo else 0),
             )
         if geo and geo.clinics:
-            if len(geo.clinics) < MIN_RESULTS_BEFORE_WIDENING and geo.radius_km < 25.0:
-                # A thin neighbourhood list with the live tier down: one
-                # wider Geoapify pass, merged and distance-sorted, beats
-                # showing a single clinic for a whole city area. (Johar
-                # Town returned exactly one while Overpass was unreachable.)
-                wider = self._geoapify_ladder(lat, lon, [25.0])
-                if wider and wider.clinics:
-                    merged = {}
-                    for clinic in geo.clinics + wider.clinics:
-                        key = (clinic["name"].strip().lower(),
-                               round(clinic["lat"], 3), round(clinic["lon"], 3))
-                        merged.setdefault(key, clinic)
-                    geo.clinics = sorted(
-                        merged.values(),
-                        key=lambda c: (
-                            not (c["is_dermatology"] or c.get("category") == "Skin clinic"),
-                            c["distance_km"],
-                        ),
-                    )[:MAX_RESULTS]
-                    geo.radius_km = 25.0
             return geo
         if geo is None and live_failure:
             raise ClinicSearchError("no source could answer", live_failure)
@@ -609,7 +653,7 @@ class GeolocationService:
         seen: Set[Tuple[str, float, float]] = set()
         places = self._collect(self._query(self._build_dermatology_query(lat, lon, radius_m)), lat, lon, seen)
 
-        if len(places) < MIN_RESULTS_BEFORE_WIDENING:
+        if len(places) < MAX_RESULTS:
             try:
                 fill = self._collect(self._query(self._build_fill_query(lat, lon, radius_m)), lat, lon, seen)
                 places.extend(fill)

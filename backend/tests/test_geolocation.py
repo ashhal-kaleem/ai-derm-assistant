@@ -293,12 +293,22 @@ def test_geoapify_answers_first(monkeypatch):
     assert result.radius_km == 25.0
 
 
-def test_an_empty_radius_is_widened_to_50(monkeypatch):
-    _with_geoapify(monkeypatch, {50.0: [_clinic("Far Skin Clinic", 21.2, 79.2, 40.0)]})
+def test_the_requested_radius_is_the_only_one_searched(monkeypatch):
+    """The page asks for the widest radius up front, so there is no widening
+    ladder: one radius goes out and the answer says which radius it was."""
+    asked = []
+
+    def fake_search(lat, lon, radius, limit):
+        asked.append(radius)
+        return [_clinic("Far Skin Clinic", 21.2, 79.2, 20.0)] if radius == 25.0 else []
+
+    monkeypatch.setattr(geoapify, "get_settings", lambda: _Key())
+    monkeypatch.setattr(geoapify, "search", fake_search)
     monkeypatch.setattr(GeolocationService, "search_clinics", lambda self, **kw: [])
     result = GeolocationService().search(*BERLIN, 25)
-    assert result.clinics
-    assert result.radius_km == 50.0
+    assert asked == [25.0], "no second radius: the ladder is gone"
+    assert result.radius_km == 25.0
+    assert not hasattr(geo, "WIDEN_STEPS"), "the widening ladder is removed"
 
 
 def test_an_empty_geoapify_answer_is_confirmed_against_overpass(monkeypatch):
@@ -314,10 +324,10 @@ def test_an_empty_geoapify_answer_is_confirmed_against_overpass(monkeypatch):
 
     monkeypatch.setattr(GeolocationService, "search_clinics", live_tier)
     result = GeolocationService().search(*BERLIN, 25)
-    assert asked == [25.0, 50.0], "confirmation climbs to the widest radius, neighbourhood first"
+    assert asked == [25.0], "one radius, no ladder"
     assert result.clinics == []
     assert result.source == geo.SOURCE_GEOAPIFY
-    assert result.radius_km == 50.0
+    assert result.radius_km == 25.0
     assert result.unconfirmed is None, "two sources agreed, so the empty list stands"
 
 
@@ -329,8 +339,8 @@ def test_overpass_rescues_an_empty_geoapify_answer(monkeypatch):
     monkeypatch.setattr(GeolocationService, "search_clinics", lambda self, **kw: found)
     result = GeolocationService().search(*BERLIN, 25)
     assert result.source == geo.SOURCE_LIVE
-    assert [c["name"] for c in result.clinics] == ["Corium Skin Clinic"]
-    assert result.radius_km == 50.0
+    assert "Corium Skin Clinic" in [c["name"] for c in result.clinics]
+    assert result.radius_km == 25.0
 
 
 def test_an_unconfirmed_empty_answer_says_so(monkeypatch):
@@ -346,7 +356,7 @@ def test_an_unconfirmed_empty_answer_says_so(monkeypatch):
     result = GeolocationService().search(*BERLIN, 25)
     assert result.clinics == []
     assert result.unconfirmed == geo.REASON_BUSY
-    assert result.radius_km == 50.0
+    assert result.radius_km == 25.0
 
 
 def test_route_marks_an_unconfirmed_empty_answer(monkeypatch):
@@ -380,7 +390,7 @@ def test_overpass_runs_when_geoapify_cannot_answer(monkeypatch):
     monkeypatch.setattr(svc, "_query", lambda q: {"elements": []})
     result = svc.search(*BERLIN, 25)
     assert result.source == geo.SOURCE_LIVE
-    assert result.radius_km == 50.0
+    assert result.radius_km == 25.0
 
 
 def test_a_failed_call_is_not_widened_past(monkeypatch):
@@ -429,7 +439,7 @@ def test_route_empty_answer_is_200_with_the_message(monkeypatch):
     body = response.json()
     assert body["clinics"] == []
     assert body["message"] == geo.EMPTY_MESSAGE
-    assert body["radius_km"] == 50.0
+    assert body["radius_km"] == 25.0
     assert body["source"] == "geoapify"
 
 
@@ -448,7 +458,10 @@ def test_india_asks_the_live_tier_first(monkeypatch):
     monkeypatch.setattr(GeolocationService, "search_clinics", lambda self, **kw: found)
     result = GeolocationService().search(*NAGPUR, 25)
     assert result.source == geo.SOURCE_LIVE
-    assert [c["name"] for c in result.clinics] == ["Corium Skin Clinic"]
+    assert result.clinics[0]["name"] == "Corium Skin Clinic", "the live answer sorts first"
+    assert not result.clinics[0].get("from_snapshot")
+    # The live list is thin, so the snapshot tops it up rather than replacing it.
+    assert any(c.get("from_snapshot") for c in result.clinics)
 
 
 def test_india_falls_to_geoapify_when_the_live_tier_is_empty(monkeypatch):
@@ -464,7 +477,7 @@ def test_india_falls_to_geoapify_when_the_live_tier_is_empty(monkeypatch):
     result = GeolocationService().search(*NAGPUR, 25)
     assert asked, "the live tier must be asked first"
     assert result.source == geo.SOURCE_GEOAPIFY
-    assert [c["name"] for c in result.clinics] == ["Geoapify Clinic"]
+    assert "Geoapify Clinic" in [c["name"] for c in result.clinics]
 
 
 def test_india_survives_a_live_outage(monkeypatch):
@@ -511,7 +524,7 @@ def test_india_both_down_says_why(monkeypatch):
 def test_outside_india_asks_geoapify_first(monkeypatch):
     # A full Geoapify list needs no live-tier top-up; a sparse one does.
     _with_geoapify(monkeypatch, {25.0: [
-        _clinic(f"NY Skin {i}", 40.71, -74.00, 0.4 + i) for i in range(5)
+        _clinic(f"NY Skin {i}", 40.71, -74.00, 0.4 + i) for i in range(12)
     ]})
 
     def must_not_run(self, **kw):
@@ -584,14 +597,19 @@ def test_snapshot_answers_only_after_both_live_sources(monkeypatch):
     assert result.unconfirmed is None
 
 
-def test_snapshot_never_beats_a_live_answer(monkeypatch):
-    """The live tier wins whenever it answers: the snapshot is a cache."""
+def test_snapshot_never_replaces_a_live_answer(monkeypatch):
+    """The live tier wins whenever it answers: the snapshot only adds the rows
+    the live answer missed, and never duplicates one it already has."""
     _with_geoapify(monkeypatch, {})
-    found = [_clinic("Corium Skin Clinic", 21.13, 79.06, 2.61)]
+    # The snapshot holds Corium at 21.1732627, 79.0804945; a live row for the
+    # same clinic sits within a few metres of that, not kilometres away.
+    found = [_clinic("Corium Skin Clinic", 21.1732627, 79.0804945, 2.61)]
     monkeypatch.setattr(GeolocationService, "search_clinics", lambda self, **kw: found)
     result = GeolocationService().search(*NAGPUR, 25)
     assert result.source == geo.SOURCE_LIVE
-    assert result.snapshot is None
+    names = [c["name"] for c in result.clinics]
+    assert names[0] == "Corium Skin Clinic"
+    assert len(names) == len(set(n.lower() for n in names)), "no clinic appears twice"
 
 
 def test_snapshot_is_not_used_outside_india(monkeypatch):
@@ -673,7 +691,7 @@ def test_a_sparse_geoapify_answer_is_merged_with_overpass(monkeypatch):
         GeolocationService, "search_clinics",
         lambda self, **kw: [_clinic("Gulberg Skin Clinic", *LONDON, 1.2)],
     )
-    result = GeolocationService().search(*LONDON, 10)
+    result = GeolocationService().search(*LONDON, 25)
     assert [c["name"] for c in result.clinics] == ["Gulberg Skin Clinic", "Far Skin Expo"]
 
 
@@ -684,3 +702,50 @@ def test_dental_name_beats_a_dermatology_tag():
     tags = {"name": "City Skin and Dental Clinic",
             "healthcare:speciality": "dermatology"}
     assert geo.is_dermatology(tags) is True
+
+
+# ------------------------------------------------- the four plan points
+
+
+def test_frontend_asks_for_the_widest_radius():
+    """The page starts at 50 km; the API's maximum is 50 km."""
+    from pathlib import Path
+
+    jsx = (Path(__file__).resolve().parents[2] / "frontend" / "src" / "views" / "Clinics.jsx").read_text()
+    assert "const SEARCH_RADIUS_KM = 50;" in jsx
+    assert "const SEARCH_RADIUS_KM = 10;" not in jsx
+
+
+def test_result_view_prints_the_answered_radius():
+    """The radius on screen comes from the response, never from the request."""
+    from pathlib import Path
+
+    jsx = (Path(__file__).resolve().parents[2] / "frontend" / "src" / "views" / "Clinics.jsx").read_text()
+    assert '"Within " +' in jsx
+    assert 'typeof body.radius_km === "number" ? body.radius_km : SEARCH_RADIUS_KM' in jsx
+
+
+def test_snapshot_fills_a_thin_live_answer_and_says_so(monkeypatch):
+    """Nagpur live gives one clinic; the snapshot adds the rest, marked."""
+    _with_geoapify(monkeypatch, {})
+    found = [_clinic("Corium Skin Clinic", 21.1732627, 79.0804945, 2.61)]
+    monkeypatch.setattr(GeolocationService, "search_clinics", lambda self, **kw: found)
+    result = GeolocationService().search(*NAGPUR, 50)
+    assert result.source == geo.SOURCE_LIVE
+    assert result.snapshot == "2026-10-09"
+    assert result.radius_km == 50.0
+    names = [c["name"] for c in result.clinics]
+    assert names.count("Corium Skin Clinic") == 1, "dedup by name and position"
+    assert any(c.get("from_snapshot") for c in result.clinics)
+
+
+def test_a_full_live_answer_is_not_topped_up(monkeypatch):
+    """A full list needs no snapshot rows, so none are added."""
+    _with_geoapify(monkeypatch, {})
+    found = [
+        _clinic(f"Skin Clinic {i}", 21.10 + i * 0.01, 79.05, 1.0 + i) for i in range(12)
+    ]
+    monkeypatch.setattr(GeolocationService, "search_clinics", lambda self, **kw: found)
+    result = GeolocationService().search(*NAGPUR, 50)
+    assert len(result.clinics) == 12
+    assert not any(c.get("from_snapshot") for c in result.clinics)

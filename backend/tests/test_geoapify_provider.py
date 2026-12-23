@@ -105,9 +105,11 @@ def test_request_uses_documented_parameters(monkeypatch):
 
 
 def test_response_maps_onto_clinic_items(monkeypatch):
-    _patch(monkeypatch, [[DERM_FEATURE], [GENERAL_FEATURE]])
+    general = json.loads(json.dumps(GENERAL_FEATURE))
+    general["properties"]["name"] = "Marylebone General Practice"
+    _patch(monkeypatch, [[DERM_FEATURE], [general]])
     out = geoapify.search(51.5074, -0.1278, 10, 12)
-    assert [c["name"] for c in out] == ["London Skin Clinic", "Marylebone Hospital"]
+    assert [c["name"] for c in out] == ["London Skin Clinic", "Marylebone General Practice"]
     derm, general = out
     assert derm["is_dermatology"] is True
     assert derm["category"] == "Dermatology"
@@ -117,6 +119,17 @@ def test_response_maps_onto_clinic_items(monkeypatch):
     assert derm["directions_url"].startswith("https://www.google.com/maps/dir/")
     assert general["is_dermatology"] is False
     assert general["category"] == "Hospital"
+
+
+def test_fill_pass_drops_places_that_do_not_treat_skin(monkeypatch):
+    """A hospital or an eye centre is not a skin doctor, even as a fallback."""
+    hospital = json.loads(json.dumps(GENERAL_FEATURE))
+    eye = json.loads(json.dumps(GENERAL_FEATURE))
+    eye["properties"]["name"] = "Bhiwapurkar Eye Hospital"
+    eye["properties"]["lat"] = 51.52
+    _patch(monkeypatch, [[], [hospital, eye]])
+    out = geoapify.search(51.5074, -0.1278, 25, 12)
+    assert out == []
 
 
 def test_http_error_becomes_geoapify_error(monkeypatch):

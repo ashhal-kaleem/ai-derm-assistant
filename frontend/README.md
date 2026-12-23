@@ -18,7 +18,7 @@ js/api.js         backend client; every error message is patient-readable
 js/ui.js          tier, class and status text, shared controls
 js/motion.js      stagger, progress bar
 js/views/*.js     one module per route, loaded on demand
-assets/hero.svg   the home illustration
+assets/home-arm.jpg   the home photograph
 build.js          copies to dist/ and substitutes the API base URL
 vercel.json       rewrites so /scan, /result, /clinics and /about survive a reload
 ```

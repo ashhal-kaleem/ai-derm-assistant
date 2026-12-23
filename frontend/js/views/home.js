@@ -9,7 +9,7 @@ export function render(root) {
     <p>Photograph a spot. Our model returns a risk level, a heatmap of what it looked at, and plain next steps. It is not a diagnosis.</p>
     <div class="home-cta"><a class="btn" href="/scan">Start a scan</a><a class="find" href="/clinics">Find a dermatologist &rarr;</a></div>
   </div>
-  <img src="/assets/hero.svg" width="598" height="325" alt="Illustration of a mole being examined">
+  <img src="/assets/home-arm.jpg" width="598" height="325" alt="Arm with a skin spot marked">
 </section>
 <section class="steps">
   <div data-reveal><b>01</b>Photograph</div>

@@ -23,6 +23,7 @@ information shown). The frontend renders both for this tier.
 
 import json
 import logging
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -40,8 +41,19 @@ TIMEOUT_SECONDS = 8.0
 RETRY_AFTER_SECONDS = 1.2
 SOURCE = "geoapify"
 ATTRIBUTION = "© OpenStreetMap contributors, ODbL 1.0"
-# Same name rule as the bundled tier: tags first, then a name that says skin.
-DERM_KEYWORDS = ("derma", "skin", "cutaneous", "laser", "aesthetic", "cosmetic")
+# The fill pass exists for providers who plausibly treat skin. Geoapify's
+# categories cannot prove that (a hospital is a hospital), so the name has to
+# say so, and the things that clearly are not skin care are dropped.
+FILL_RELEVANT_RE = re.compile(
+    r"plastic|cosmetic|cosmetolog|reconstructive|aesthet|general practice|general physician"
+    r"|family (clinic|doctor|practice)|primary (care|health)",
+    re.I,
+)
+NOT_SKIN_RE = re.compile(
+    r"\beye\b|ophthalm|netra|dental|dentist|homeo|ayurved|unani|siddha|nursing home"
+    r"|physiotherap|veterinar|blood bank|laborator|pharmac|diagnostic|endoscop|maternity|child",
+    re.I,
+)
 
 
 class GeoapifyError(RuntimeError):
@@ -155,6 +167,13 @@ def _clinic(feature: Dict[str, Any], lat: float, lon: float) -> Optional[Dict[st
     }
 
 
+def _fill_relevant(name: str) -> bool:
+    """True when a fill-tier name plausibly treats skin."""
+    if NOT_SKIN_RE.search(name):
+        return False
+    return bool(FILL_RELEVANT_RE.search(name))
+
+
 def search(lat: float, lon: float, radius_km: float, limit: int = 12) -> List[Dict[str, Any]]:
     """Dermatologists first, then general clinics filling the remaining slots.
 
@@ -176,10 +195,12 @@ def search(lat: float, lon: float, radius_km: float, limit: int = 12) -> List[Di
     if len(dermatology) < limit:
         passes.append(_request(FILL_CATEGORIES, lat, lon, radius_m, limit, key))
 
-    for features in passes:
+    for index, features in enumerate(passes):
         for feature in features:
             clinic = _clinic(feature, lat, lon)
             if not clinic:
+                continue
+            if index > 0 and not _fill_relevant(clinic["name"]):
                 continue
             key_tuple = (clinic["name"].lower(), round(clinic["lat"], 3), round(clinic["lon"], 3))
             if key_tuple in seen:

@@ -75,7 +75,7 @@ FastAPI backend (Vercel serverless, Python 3.12)
   ├─ ONNX Runtime inference (v3 ensemble / compact INT8 / remote worker)
   ├─ Groq educational summary (static knowledge-card fallback)
   ├─ Supabase Auth + Postgres + Storage (scan history)
-  ├─ Clinic search: Geoapify + OpenStreetMap Overpass, plus a bundled India snapshot (cached)
+  ├─ Clinic search: OpenStreetMap Overpass, plus a bundled India snapshot (cached)
   └─ ReportLab PDF report generation
 ```
 
@@ -101,7 +101,7 @@ headers, and request-id access logs that never log bodies or query strings.
 | `POST /clinical-summary` | Plain-language educational summary for a result |
 | `POST /report` | PDF report for a result |
 | `GET/POST /history`, `GET /history/lesions`, `GET /history/{lesion_id}` | Longitudinal lesion history (Supabase Auth) |
-| `GET /clinics` | Nearby dermatology clinics: OpenStreetMap Overpass first inside India, Geoapify first elsewhere, a bundled India snapshot as the last resort |
+| `GET /clinics` | Nearby dermatology clinics from OpenStreetMap Overpass, with a bundled India snapshot behind it inside India |
 | `POST /feedback`, `GET /feedback/summary` | Result feedback; summary is admin-only |
 
 ## Run it locally
@@ -157,38 +157,25 @@ from the Vercel project.
 
 ## Clinic data
 
-`/clinics` answers from two live sources and one bundled snapshot. Inside India
-the live OpenStreetMap tier goes first, because that is where the Indian
-dermatology data lives; outside India Geoapify goes first, because its coverage
-is better there.
+`/clinics` answers from the live OpenStreetMap Overpass tier, with a bundled
+India snapshot behind it inside India. There is no third-party places provider
+and no key to configure.
 
 | | |
 |---|---|
-| Source | [Geoapify Places](https://apidocs.geoapify.com/docs/places/), GET `/v2/places`, categories `healthcare.clinic_or_praxis.dermatology` then `healthcare.clinic_or_praxis,healthcare.hospital`, `filter=circle:lon,lat,radiusMetres`, `bias=proximity:lon,lat` |
-| Key | `GEOAPIFY_API_KEY`, production only. Free plan: 3,000 credits a day, one credit per 20 places returned |
+| Live source | [OpenStreetMap Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API), dermatology tags first and then general practice / family clinic names, `around:radius,lat,lon` |
 | Licence | Data is OSM-derived: © OpenStreetMap contributors, ODbL 1.0, printed with every result |
-| Attribution | The page prints the OSM attribution and a follow link to Geoapify, which its free plan requires |
-| Live tier | OpenStreetMap Overpass, asked first inside India and merged in outside it whenever the Geoapify list is short, with the busy/broken distinction in `backend/src/services/geolocation_service.py` |
-| Bundled snapshot | `backend/data/india_health_facilities.json.gz`, a dated India extract that tops up a thin live answer inside India and answers when both live sources fail; `data_snapshot` carries its date |
+| Bundled snapshot | `backend/data/india_health_facilities.json.gz`, a dated India extract that tops up a live answer shorter than 12 places inside India and answers when the live tier fails; `data_snapshot` carries its date |
 
-Neither live source is treated as final on its own. A Geoapify answer shorter
-than 12 places is merged with the Overpass tier instead of standing alone, and an
-empty Geoapify answer only becomes "nothing here" after the other source agrees
-with it; when that second source cannot answer, the response says the list is
-unconfirmed and carries the reason. The snapshot speaks last, and only inside its
-coverage.
+The live tier's empty answer is final outside India and inside it the snapshot
+gets the last word. A failure is never reported as an empty area: when no mirror
+can answer, the route returns 503 with the reason (busy, broken or unreachable)
+and the page says the map service is unavailable rather than "no skin doctors
+here".
 
-Both tiers share one 30-second budget for the whole request (Geoapify 16 s, the
-live tier 14 s), so a slow source cannot spend the serverless function's limit by
-itself; a pass that times out after another pass answered does not discard what
-was found. Inside India the snapshot tops a thin live list up to 12 rows.
-
-A place is badged a dermatologist only when Geoapify's own category says
-dermatology. The fill tier, for slots the dermatologists leave, keeps only names
-that say plastic or cosmetic surgery, general practice, family practice or
-primary care, and drops eye, dental, homeopathy, Ayurveda, nursing home,
-endoscopy, laboratory, pharmacy and diagnostic names: an eye hospital is not a
-skin doctor, and a short honest list beats a long wrong one.
+A place is badged a dermatologist from its OSM tags and name, and the name rules
+drop eye, dental, homeopathy, Ayurveda, physiotherapy and veterinary names, so an
+eye hospital is never shown as a skin doctor.
 
 One radius per request: the page asks for the widest the API allows (50 km), there
 is no widening ladder, and the response carries the radius the results came from
@@ -196,6 +183,10 @@ is no widening ladder, and the response carries the radius the results came from
 the only thing the visitor chooses is the place, their own or a town typed into
 the field. A refused location or an empty result still leaves the map and the
 place field usable.
+
+A typed place is resolved by Nominatim first, with Photon as the fallback when
+Nominatim refuses or cannot answer. Both are free OpenStreetMap geocoders and
+neither needs a key.
 
 ## Limitations
 

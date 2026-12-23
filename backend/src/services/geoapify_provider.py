@@ -23,6 +23,7 @@ information shown). The frontend renders both for this tier.
 
 import json
 import logging
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -36,6 +37,7 @@ PLACES_URL = "https://api.geoapify.com/v2/places"
 DERM_CATEGORIES = "healthcare.clinic_or_praxis.dermatology"
 FILL_CATEGORIES = "healthcare.clinic_or_praxis,healthcare.hospital"
 TIMEOUT_SECONDS = 8.0
+RETRY_AFTER_SECONDS = 1.2
 SOURCE = "geoapify"
 ATTRIBUTION = "© OpenStreetMap contributors, ODbL 1.0"
 # Same name rule as the bundled tier: tags first, then a name that says skin.
@@ -75,8 +77,17 @@ def _request(categories: str, lat: float, lon: float, radius_m: int, limit: int,
     }
     url = PLACES_URL + "?" + urllib.parse.urlencode(params)
     try:
-        with urllib.request.urlopen(url, timeout=TIMEOUT_SECONDS) as response:
-            raw = response.read().decode("utf-8")
+        try:
+            with urllib.request.urlopen(url, timeout=TIMEOUT_SECONDS) as response:
+                raw = response.read().decode("utf-8")
+        except urllib.error.HTTPError as exc:
+            if exc.code == 429:
+                # The free plan rate-limits bursts; one short retry is enough.
+                time.sleep(RETRY_AFTER_SECONDS)
+                with urllib.request.urlopen(url, timeout=TIMEOUT_SECONDS) as response:
+                    raw = response.read().decode("utf-8")
+            else:
+                raise
     except urllib.error.HTTPError as exc:
         raise GeoapifyError(f"HTTP {exc.code} from Geoapify") from exc
     except Exception as exc:  # noqa: BLE001 - network layer, any failure means "no live answer"
@@ -123,9 +134,10 @@ def _clinic(feature: Dict[str, Any], lat: float, lon: float) -> Optional[Dict[st
     ) or props.get("formatted")
 
     categories = props.get("categories") or []
-    is_derm = any("dermatolog" in str(c) for c in categories) or any(
-        keyword in name.lower() for keyword in DERM_KEYWORDS
-    )
+    # Only Geoapify's own category may badge a place as dermatology. A name that
+    # says "skin" is not enough here: a general clinic must never be dressed up
+    # as a dermatologist.
+    is_derm = any("dermatolog" in str(c) for c in categories)
 
     raw = ((props.get("datasource") or {}).get("raw")) or {}
     phone = raw.get("phone") or raw.get("contact:phone")
@@ -157,10 +169,14 @@ def search(lat: float, lon: float, radius_km: float, limit: int = 12) -> List[Di
     clinics: List[Dict[str, Any]] = []
     seen = set()
 
-    for features in (
-        _request(DERM_CATEGORIES, lat, lon, radius_m, limit, key),
-        _request(FILL_CATEGORIES, lat, lon, radius_m, limit, key),
-    ):
+    dermatology = _request(DERM_CATEGORIES, lat, lon, radius_m, limit, key)
+    # A full dermatology list needs no fill query: half the requests, half the
+    # credits, and no hospital can outrank a skin clinic.
+    passes = [dermatology]
+    if len(dermatology) < limit:
+        passes.append(_request(FILL_CATEGORIES, lat, lon, radius_m, limit, key))
+
+    for features in passes:
         for feature in features:
             clinic = _clinic(feature, lat, lon)
             if not clinic:

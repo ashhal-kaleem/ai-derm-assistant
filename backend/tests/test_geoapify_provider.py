@@ -164,18 +164,61 @@ def test_configured_geoapify_answers_before_overpass(monkeypatch):
     assert [c["name"] for c in result.clinics] == ["Geo Clinic"]
 
 
-def test_geoapify_is_primary_for_india_once_configured(monkeypatch):
-    """Geoapify's coverage beats the India snapshot, so it answers first there
-    too; the snapshot is the fallback."""
+def test_bundled_answers_india_before_geoapify(monkeypatch):
+    """Inside the bundled coverage the snapshot answers first: Geoapify has no
+    dermatology categorisation for Indian clinics and answers with hospitals."""
+    monkeypatch.setattr(geoapify, "get_settings", lambda: _Settings())
+
+    def geoapify_must_not_run(*args, **kwargs):
+        raise AssertionError("Geoapify must not pre-empt the bundle for India")
+
+    monkeypatch.setattr(geoapify, "search", geoapify_must_not_run)
+    result = GeolocationService().search(21.1458, 79.0882, 25)
+    assert result.source == geo.SOURCE_BUNDLED
+    assert any(c["is_dermatology"] for c in result.clinics)
+
+
+def test_geoapify_answers_an_indian_point_the_bundle_cannot(monkeypatch):
+    """Akola has nothing in the bundle, so Geoapify gets the question."""
     monkeypatch.setattr(geoapify, "get_settings", lambda: _Settings())
     monkeypatch.setattr(geoapify, "search", lambda lat, lon, radius, limit: [
-        {"name": "Geo Nagpur Skin", "lat": lat, "lon": lon, "distance_km": 0.3, "address": None,
+        {"name": "Geo Akola Skin", "lat": lat, "lon": lon, "distance_km": 0.3, "address": None,
          "phone": None, "category": "Dermatology", "is_dermatology": True,
-         "directions_url": "https://www.google.com/maps/dir/?api=1&destination=21.1,79.0"},
+         "directions_url": "https://www.google.com/maps/dir/?api=1&destination=20.7,77.0"},
     ])
-    result = GeolocationService().search(21.1458, 79.0882, 10)
+    result = GeolocationService().search(26.0, 71.0, 25)
     assert result.source == geo.SOURCE_GEOAPIFY
-    assert [c["name"] for c in result.clinics] == ["Geo Nagpur Skin"]
+    assert [c["name"] for c in result.clinics] == ["Geo Akola Skin"]
+
+
+def test_geoapify_never_badges_a_place_dermatology_without_the_category(monkeypatch):
+    """A clinic whose name says "skin" but whose category does not is not a
+    dermatologist, and it must not rank above one that is."""
+    feature = {
+        "type": "Feature",
+        "geometry": {"type": "Point", "coordinates": [0.0, 0.0]},
+        "properties": {
+            "name": "City Skin and General Clinic",
+            "lat": 51.5074, "lon": -0.1278, "distance": 100,
+            "categories": ["healthcare.clinic_or_praxis"],
+        },
+    }
+    _patch(monkeypatch, [[feature], []])
+    out = geoapify.search(51.5074, -0.1278, 25, 12)
+    assert out and out[0]["is_dermatology"] is False
+
+
+def test_geoapify_skips_the_fill_query_when_dermatology_fills_the_list(monkeypatch):
+    features = []
+    for i in range(12):
+        feature = json.loads(json.dumps(DERM_FEATURE))
+        feature["properties"]["name"] = "London Skin Clinic " + str(i)
+        feature["properties"]["lat"] = 51.5074 + i * 0.001
+        features.append(feature)
+    calls = _patch(monkeypatch, [features])
+    out = geoapify.search(51.5074, -0.1278, 25, 12)
+    assert len(calls) == 1
+    assert len(out) == 12
 
 
 def test_bundled_snapshot_answers_india_when_no_key_is_set(monkeypatch):

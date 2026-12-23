@@ -5,11 +5,10 @@ import { setStatus } from "../ui.js";
 
 export const className = "clin-grid";
 
-// Start at 25 km: 10 km mostly returns nothing in India, and every card already
-// shows its own distance. 50 km is the "show more" step when the result cap is
-// hit, not the way to get results at all.
-const RADIUS_STEPS = [25, 50];
-const RESULT_CAP = 12;
+// One radius, chosen for the user: 25 km, widened to 50 by the API when it finds
+// nothing. There is no radius control, because every card already shows its own
+// distance and the only thing worth choosing here is the place.
+const SEARCH_RADIUS_KM = 25;
 
 // Map geometry. Tiles come straight from OpenStreetMap, the same service the
 // page used before: no key, no third-party script, and every clinic gets a pin.
@@ -53,7 +52,6 @@ export function render(root) {
   <h1>Skin doctors<br>near you.</h1>
   <p class="clin-sub" id="clinic-sub">Dermatologists come first, then other skin clinics.</p>
   <button class="btn" id="use-location" type="button" style="margin-bottom:12px">Use my location</button>
-  <button class="btn btn-quiet hidden" id="widen" type="button" style="margin-bottom:12px">Search a wider area</button>
   <form class="clin-place" id="place-form" autocomplete="off">
     <input id="place-input" type="search" name="q" placeholder="Or type a town or area" aria-label="Town or area">
     <button class="btn btn-quiet" type="submit" id="place-submit">Search</button>
@@ -77,7 +75,6 @@ export function render(root) {
 
   const list = root.querySelector("#clinic-list");
   const button = root.querySelector("#use-location");
-  const widen = root.querySelector("#widen");
   const statusEl = root.querySelector("#clinic-status");
   const mapEl = root.querySelector("#clinic-map");
   const tilesEl = root.querySelector("#map-tiles");
@@ -90,7 +87,6 @@ export function render(root) {
   const placeSubmit = root.querySelector("#place-submit");
 
   let lastPosition = null;
-  let radiusIndex = 0;
   let mapState = null;
 
   function drawMap(origin, rows) {
@@ -236,12 +232,10 @@ export function render(root) {
   function renderRows(rows, body) {
     list.innerHTML = "";
     if (!rows.length) {
-      const km = RADIUS_STEPS[radiusIndex];
       const fallback = "No skin doctors in our dataset for this area.";
-      const searched = body && typeof body.radius_km === "number" ? body.radius_km : km;
+      const searched = body && typeof body.radius_km === "number" ? body.radius_km : SEARCH_RADIUS_KM;
       const message = (body && body.message) || fallback;
       setStatus(statusEl, message + " Searched up to " + searched + " km.", "err");
-      widen.classList.add("hidden");
       return;
     }
     showCredit(body);
@@ -298,21 +292,15 @@ export function render(root) {
       card.dataset.pin = String(index + 1);
       list.appendChild(card);
     });
-    // The radius control is a "show more" for a full list, nothing else.
-    widen.classList.toggle(
-      "hidden",
-      rows.length < RESULT_CAP || radiusIndex >= RADIUS_STEPS.length - 1
-    );
     setStatus(statusEl, "", "");
     reveal(root);
   }
 
   async function search(lat, lon) {
-    const km = RADIUS_STEPS[radiusIndex];
+    const km = SEARCH_RADIUS_KM;
     setStatus(statusEl, "Finding skin doctors within " + km + " km…", "busy");
     skeleton();
     button.disabled = true;
-    widen.disabled = true;
     try {
       const body = await clinics(lat, lon, km);
       if (body && body.status === "unavailable") {
@@ -325,37 +313,15 @@ export function render(root) {
         return;
       }
       const rows = (body && body.clinics) || [];
-      // The API widens an empty radius before answering, so the results may come
-      // from further out than we asked. Say which radius they came from.
-      const effective = body && typeof body.radius_km === "number" ? body.radius_km : km;
-      const stepIndex = RADIUS_STEPS.indexOf(effective);
-      if (stepIndex >= 0) radiusIndex = stepIndex;
       renderRows(rows, body);
-      if (rows.length && effective > km) {
-        setStatus(statusEl, "Nothing within " + km + " km, so these are within " + effective + " km.", "ok");
-      }
       drawMap({ lat, lon }, rows);
     } catch (err) {
       list.innerHTML = "";
       setStatus(statusEl, err.message || "Could not find clinics near you.", "err");
-      // A busy or unreachable source is worth another try with a wider radius;
-      // a broken one is not something the visitor can fix.
-      widen.classList.toggle(
-        "hidden",
-        err.reason === "broken" || radiusIndex >= RADIUS_STEPS.length - 1
-      );
     } finally {
       button.disabled = false;
-      widen.disabled = false;
     }
   }
-
-  widen.addEventListener("click", () => {
-    if (!lastPosition || radiusIndex >= RADIUS_STEPS.length - 1) return;
-    radiusIndex += 1;
-    if (radiusIndex >= RADIUS_STEPS.length - 1) widen.classList.add("hidden");
-    search(lastPosition.lat, lastPosition.lon);
-  });
 
   // A typed place goes through the same search path as a shared location, so a
   // refused permission leaves the page working.
@@ -372,7 +338,6 @@ export function render(root) {
       try {
         const place = await geocode(query);
         lastPosition = { lat: place.lat, lon: place.lon };
-        radiusIndex = 0;
         sub.textContent = "Skin doctors near " + place.label + ".";
         await search(place.lat, place.lon);
       } catch (err) {

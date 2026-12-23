@@ -335,6 +335,33 @@ class GeolocationService:
         a few thousand mapped facilities. The snapshot is the fallback that
         answers without a key and without a network.
         """
+        covered = clinic_dataset.covers(lat, lon)
+
+        # Inside the bundled coverage the snapshot answers first: Geoapify does
+        # not carry the dermatology categorisation Indian clinics have in OSM,
+        # and answers with hospitals instead. Outside it, Geoapify goes first.
+        if covered:
+            dataset = clinic_dataset.get_dataset()
+            bundled = ClinicSearchResult(
+                clinics=dataset.search(lat, lon, radius, MAX_RESULTS),
+                source=SOURCE_BUNDLED,
+                attribution=dataset.attribution,
+                snapshot=dataset.snapshot,
+            )
+            if bundled.clinics or not geoapify_provider.is_configured():
+                return bundled
+            try:
+                clinics = geoapify_provider.search(lat, lon, radius, MAX_RESULTS)
+                if clinics:
+                    return ClinicSearchResult(
+                        clinics=clinics,
+                        source=SOURCE_GEOAPIFY,
+                        attribution=geoapify_provider.ATTRIBUTION,
+                    )
+            except geoapify_provider.GeoapifyError as exc:
+                logger.warning("Geoapify unavailable (%s); using the bundled answer", exc)
+            return bundled
+
         if geoapify_provider.is_configured():
             try:
                 clinics = geoapify_provider.search(lat, lon, radius, MAX_RESULTS)
@@ -344,18 +371,8 @@ class GeolocationService:
                         source=SOURCE_GEOAPIFY,
                         attribution=geoapify_provider.ATTRIBUTION,
                     )
-                logger.info("Geoapify found nothing at %s km; trying the bundled snapshot", radius)
             except geoapify_provider.GeoapifyError as exc:
-                logger.warning("Geoapify unavailable (%s); falling back", exc)
-
-        if clinic_dataset.covers(lat, lon):
-            dataset = clinic_dataset.get_dataset()
-            return ClinicSearchResult(
-                clinics=dataset.search(lat, lon, radius, MAX_RESULTS),
-                source=SOURCE_BUNDLED,
-                attribution=dataset.attribution,
-                snapshot=dataset.snapshot,
-            )
+                logger.warning("Geoapify unavailable (%s); falling back to Overpass", exc)
 
         # Last tier: Overpass, best effort. It can raise ClinicSearchError.
         return ClinicSearchResult(

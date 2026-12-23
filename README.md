@@ -191,15 +191,21 @@ The lookup is three tiers, and the response says which one answered (`source`):
 
 | Tier | Source | When |
 |---|---|---|
-| 1 | `geoapify` | Anywhere, India included, whenever `GEOAPIFY_API_KEY` is set and answers. [Geoapify Places](https://apidocs.geoapify.com/docs/places/) (free plan: 3,000 credits a day, one credit per 20 places). Its coverage beats raw OSM. |
-| 2 | `bundled` | When Geoapify is unset, fails, is over quota, or finds nothing and the point is inside the snapshot's coverage. In-process, no network, no key: the offline path that keeps a demo alive. |
-| 3 | `overpass` | Anywhere the snapshot does not cover, when Geoapify is unset or failing. Best effort, with the busy/broken distinction and timeouts in `backend/src/services/geolocation_service.py`. |
+| 1 | `bundled` | Any coordinate inside the snapshot's coverage, when it has results. In-process, no network, no key. |
+| 2 | `geoapify` | Outside the snapshot's coverage whenever `GEOAPIFY_API_KEY` is set; and inside it only when the snapshot has nothing. [Geoapify Places](https://apidocs.geoapify.com/docs/places/) (free plan: 3,000 credits a day, one credit per 20 places). |
+| 3 | `overpass` | Outside the snapshot's coverage, when Geoapify is unset or failing. Best effort, with the busy/broken distinction and timeouts in `backend/src/services/geolocation_service.py`. |
+
+The order is deliberate: Geoapify is much better than the snapshot outside
+India, and worse inside it, because Indian clinics carry dermatology tags in OSM
+that Geoapify's categorisation does not reproduce, so its Indian answers are
+hospitals rather than skin doctors. A Geoapify result is badged a dermatologist
+only when Geoapify's own category says dermatology.
 
 Searches start at 25 km, because 10 km mostly returns nothing in India and every
 card already shows its own distance. An empty answer is widened to 50 km before
 it is reported, and the response carries the radius the results came from
-(`radius_km`). The radius control is a "show more" for a full list of 12, not the
-way to get results at all. Only when all three are empty does the page say there are no
+(`radius_km`). There is no radius control: the only thing the visitor chooses is
+the place, their own or a town typed into the field. Only when all three are empty does the page say there are no
 skin doctors in the dataset for that area, and it keeps the widen control and
 the place search in view.
 

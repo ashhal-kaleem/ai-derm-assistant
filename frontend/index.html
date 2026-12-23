@@ -7,28 +7,10 @@
 <meta name="description" content="Photograph a skin spot. Get a risk level, a heatmap of what the model looked at, and plain next steps. Educational tool, not a diagnosis.">
 <meta name="theme-color" content="#f4f2ec">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/css/tokens.css">
-<link rel="stylesheet" href="/css/base.css">
-<link rel="stylesheet" href="/css/pages.css">
-<link rel="stylesheet" href="/css/motion.css">
 <script>document.documentElement.classList.add('js')</script>
-<script type="module" src="/js/main.js"></script>
 </head>
 <body>
-<div class="page">
-  <header>
-    <a class="logo" href="/" data-nav="">DermAssist</a>
-    <nav>
-      <a href="/scan" data-nav="scan">Scan</a>
-      <a href="/clinics" data-nav="clinics">Clinics</a>
-      <a href="/about" data-nav="about">About</a>
-    </nav>
-  </header>
-  <main id="view"></main>
-  <footer>
-    <span>Educational tool, not a medical device. Always consult a dermatologist.</span>
-    <span class="fl"><a href="/about">Privacy</a><a href="https://github.com/ashhal-kaleem/ai-derm-assistant">GitHub</a></span>
-  </footer>
-</div>
+<div id="root"></div>
+<script type="module" src="/src/main.jsx"></script>
 </body>
 </html>

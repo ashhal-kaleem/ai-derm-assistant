@@ -105,3 +105,48 @@ def test_route_503_when_the_geocoder_is_down(monkeypatch):
     with TestClient(app) as client:
         response = client.get("/geocode?q=Nagpur")
     assert response.status_code == 503
+
+
+def _with_geoapify_key(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        geocoding, "get_settings",
+        lambda: SimpleNamespace(GEOAPIFY_API_KEY="test-key-123"),
+    )
+
+
+def test_geocode_prefers_geoapify_when_key_configured(monkeypatch):
+    # Nominatim refuses datacentre addresses, so from the deployed backend it
+    # 503s every typed place. With the clinic search's Geoapify key present,
+    # the typed place must resolve through Geoapify instead.
+    _with_geoapify_key(monkeypatch)
+    seen = _patch(monkeypatch, {"features": [{
+        "properties": {"lat": 24.8608, "lon": 67.0011, "city": "Karachi",
+                       "formatted": "Karachi, Sindh, Pakistan"},
+    }]})
+    result = geocoding.geocode("Karachi")
+    assert result == {"lat": 24.8608, "lon": 67.0011, "label": "Karachi"}
+    assert "api.geoapify.com/v1/geocode/search" in seen["url"]
+    assert "text=Karachi" in seen["url"]
+
+
+def test_geocode_falls_back_to_nominatim_when_geoapify_fails(monkeypatch):
+    _with_geoapify_key(monkeypatch)
+    calls = []
+
+    def fake_urlopen(request, timeout=None):
+        url = request.full_url
+        calls.append(url)
+        if "geoapify" in url:
+            raise urllib.error.HTTPError(url, 503, "down", {}, None)
+        return _FakeResponse([{
+            "lat": "21.1458", "lon": "79.0882",
+            "display_name": "Nagpur, Maharashtra, India",
+        }])
+
+    monkeypatch.setattr(geocoding.urllib.request, "urlopen", fake_urlopen)
+    geocoding._CACHE.clear()
+    result = geocoding.geocode("Nagpur")
+    assert result == {"lat": 21.1458, "lon": 79.0882, "label": "Nagpur"}
+    assert len(calls) == 2

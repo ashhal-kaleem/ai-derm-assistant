@@ -7,7 +7,7 @@ import { reveal } from "../motion.js";
 // widens to 25, then 50 km when that finds too little, and says which radius
 // answered. There is no radius control, because every card already shows its
 // own distance and the only thing worth choosing here is the place.
-const SEARCH_RADIUS_KM = 10;
+const SEARCH_RADIUS_KM = 50;
 
 // Map geometry. Tiles come straight from OpenStreetMap: no key, no third-party
 // script, and every clinic gets a pin.
@@ -235,7 +235,23 @@ export default function Clinics() {
               ? "Dermatologists first (" + dermCount + " of " + rows.length + "), then other skin clinics."
               : "Other skin clinics near you. No dermatologist was found in this radius.")
         );
-        setStatus({ text: "", kind: "" });
+        // The radius on screen is the one the API actually searched, never the
+        // one the page asked for: a list with a 30 km clinic under a "10 km"
+        // label is a false label.
+        const answeredKm = typeof body.radius_km === "number" ? body.radius_km : SEARCH_RADIUS_KM;
+        const fromSnapshot = rows.some((c) => c.from_snapshot);
+        setStatus({
+          text:
+            "Within " +
+            answeredKm +
+            " km." +
+            (fromSnapshot && body.data_snapshot
+              ? " Some entries come from a bundled OSM snapshot (" +
+                body.data_snapshot +
+                "), not live."
+              : ""),
+          kind: "",
+        });
       } else {
         // An empty list is only a fact about the area when a second source
         // agreed. When the confirming source failed, say so instead of

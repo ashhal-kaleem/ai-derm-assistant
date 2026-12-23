@@ -165,10 +165,13 @@ and no key to configure.
 |---|---|
 | Live source | [OpenStreetMap Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API), dermatology tags first and then general practice / family clinic names, `around:radius,lat,lon` |
 | Licence | Data is OSM-derived: © OpenStreetMap contributors, ODbL 1.0, printed with every result |
-| Bundled snapshot | `backend/data/india_health_facilities.json.gz`, a dated India extract that tops up a live answer shorter than 12 places inside India and answers when the live tier fails; `data_snapshot` carries its date |
+| Bundled snapshots | One dated ODbL extract per country, built from the HOT OSM health-facilities export: `backend/data/india_health_facilities.json.gz` (2026-10-09) and `backend/data/pakistan_health_facilities.json.gz` (2026-12-03). Each tops up a live answer shorter than 12 places inside its own border and answers when the live tier fails there; `data_snapshot` carries the date of the bundle that answered |
 
-The live tier's empty answer is final outside India and inside it the snapshot
-gets the last word. A failure is never reported as an empty area: when no mirror
+Which countries ship a bundle is the `COUNTRIES` table in
+`backend/src/services/clinic_dataset.py`; adding one is a bundle from the same
+builder plus a row there. A point outside every bundle never reads one: the live
+tier is the only source there, so its empty answer is final and its failure is an
+outage. A failure is never reported as an empty area: when no mirror
 can answer, the route returns 503 with the reason (busy, broken or unreachable)
 and the page says the map service is unavailable rather than "no skin doctors
 here".

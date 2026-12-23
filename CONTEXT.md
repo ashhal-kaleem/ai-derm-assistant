@@ -180,3 +180,10 @@ Every task follows a strict 4-step atomic verification cycle:
 - The whole `/clinics` request keeps its 30 s budget, now spent entirely on the live tier.
 - Docs corrected to match the code: the README clinic section (there is a bundled India snapshot; Overpass goes first inside India; one radius, no widening ladder) and the frontend's own clinic comment.
 - Verification: `ENVIRONMENT=production .venv/bin/python -m pytest -q` 175 passed; `ruff check src/ tests/ --select F401,F841,G201,F811,F821` clean; `scripts/security_audit.py` 33 passed; `cd frontend && npm run build` passed.
+
+## 2026-12-23 Pakistan snapshot and a per-country bundle set
+- Added `backend/data/pakistan_health_facilities.json.gz`, built by `backend/scripts/build_clinic_dataset.py --country pak` from the HDX HOT OSM Pakistan health-facilities export (last modified 2026-12-03, ODbL). 5,234 features in, 77 dermatology rows and 33 general-fill rows out, 0.01 MB gzipped, clipped to the geoBoundaries PAK ADM0 outline (657 points) so the border, not a rectangle, decides coverage.
+- The builder now takes `--country` and a `COUNTRIES` table (India 2026-10-09, Pakistan 2026-12-03); each bundle records its own country code, snapshot date and source.
+- `clinic_dataset.py` is a per-country set: `COUNTRIES` names which bundles ship, `for_point(lat, lon)` returns the bundle whose outline covers the point (or None), `get_dataset(country)` loads one, and `search()` searches only the covering bundle. `covers()` stays as a thin "any bundle" check. `geolocation_service` asks `for_point` instead of assuming India.
+- Tests: a Lahore point answers from the Pakistan snapshot with the live tier down and carries that bundle's date, Amritsar resolves to India and Lahore to Pakistan, and London reads no bundle and stays a 503.
+- Verification: `ENVIRONMENT=production pytest -q` 125 passed; ruff clean; `scripts/security_audit.py` 33 passed.

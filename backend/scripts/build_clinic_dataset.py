@@ -6,8 +6,13 @@ One bundle per country, listed in COUNTRIES below. Sources:
 Licence:  Open Database License (ODbL-1.0), (c) OpenStreetMap contributors
 
 Usage:
-    python3 scripts/build_clinic_dataset.py --country ind \
-        /path/to/health_facilities.geojson [geoBoundaries-IND-ADM0_simplified.geojson]
+    python3 scripts/build_clinic_dataset.py --country pak \
+        /path/to/health_facilities.geojson [geoBoundaries-PAK-ADM0_simplified.geojson] \
+        [--source URL] [--snapshot YYYY-MM-DD] [--extracted-at ISO8601]
+
+`--source`, `--snapshot` and `--extracted-at` override the country defaults, for
+a bundle built from a different export (a direct Overpass extraction, say) than
+the one in COUNTRIES.
 
 The second file is the country outline from geoBoundaries (gbOpen ADM0, the same
 boundary the HOT export was clipped to). It is simplified and stored in the
@@ -157,7 +162,8 @@ def coverage_rings(path, min_area=0.02):
     return rings
 
 
-def main(country: str, path, boundary_path=None):
+def main(country: str, path, boundary_path=None, source=None, snapshot=None, extracted_at=None,
+         osm_base=None):
     if country not in COUNTRIES:
         raise SystemExit(f"unknown country {country!r}; known: {', '.join(sorted(COUNTRIES))}")
     config = COUNTRIES[country]
@@ -209,11 +215,16 @@ def main(country: str, path, boundary_path=None):
     general.sort(key=lambda row: (row[1], row[2]))
     payload = {
         "country": config["code"],
-        "snapshot": config["snapshot"],
+        "snapshot": snapshot or config["snapshot"],
         "coverage": coverage_rings(boundary_path) if boundary_path else None,
         "attribution": ATTRIBUTION,
         "license": "ODbL-1.0",
-        "source": config["source"],
+        "source": source or config["source"],
+        "extracted_at": extracted_at,
+        # How many features the export carried before any filtering: the
+        # completeness claim is checkable against this later.
+        "raw_features": len(data["features"]),
+        "osm_base": osm_base,
         # [name, lat, lon, address, category, match_rank] where rank 0 is tagged
         # or named for skin, and 1 is a "laser" name that may be an eye centre.
         "dermatology": derm,
@@ -239,18 +250,21 @@ def main(country: str, path, boundary_path=None):
 
 if __name__ == "__main__":
     country = "ind"
+    options = {"source": None, "snapshot": None, "extracted_at": None, "osm_base": None}
     positional = []
     argv = sys.argv[1:]
     index = 0
     while index < len(argv):
         arg = argv[index]
-        if arg == "--country":
-            country = argv[index + 1]
+        if arg.startswith("--"):
+            key = arg[2:].replace("-", "_")
+            if key == "country":
+                country = argv[index + 1]
+            elif key in options:
+                options[key] = argv[index + 1]
+            else:
+                raise SystemExit(f"unknown option {arg}")
             index += 2
-            continue
-        if arg.startswith("--country="):
-            country = arg.split("=", 1)[1]
-            index += 1
             continue
         positional.append(arg)
         index += 1
@@ -258,4 +272,5 @@ if __name__ == "__main__":
         country,
         positional[0] if positional else "health_facilities.geojson",
         positional[1] if len(positional) > 1 else None,
+        **options,
     )

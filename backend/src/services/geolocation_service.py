@@ -353,8 +353,26 @@ class GeolocationService:
                         radius_km=radius,
                     )
             if answered:
-                # The source answered and knows of nothing here: a real answer,
-                # not worth a slow query to the public mirrors to confirm.
+                # Geoapify answers empty above about 25 km even where clinics
+                # exist: a 50 km circle around Mumbai returns nothing, and a
+                # 50 km circle around Nagpur returned nothing while Overpass
+                # held five dermatologists. So its empty answer is not proof
+                # that there is nothing here. Ask the live tier before telling
+                # the visitor their area has no skin doctors.
+                try:
+                    live = self.search_clinics(lat=lat, lon=lon, radius_km=widest)
+                except ClinicSearchError as exc:
+                    # The confirmation failed, so the Geoapify answer stands and
+                    # the visitor still gets an answer instead of a 503.
+                    logger.warning("Geoapify empty and Overpass unavailable (%s): %s", exc.reason, exc)
+                    live = []
+                if live:
+                    return ClinicSearchResult(
+                        clinics=live,
+                        source=SOURCE_LIVE,
+                        attribution=LIVE_ATTRIBUTION,
+                        radius_km=widest,
+                    )
                 return ClinicSearchResult(
                     clinics=[],
                     source=SOURCE_GEOAPIFY,

@@ -50,7 +50,11 @@ ATTRIBUTION = "© OpenStreetMap contributors, ODbL 1.0"
 # say so, and the things that clearly are not skin care are dropped.
 FILL_RELEVANT_RE = re.compile(
     r"plastic|cosmetic|cosmetolog|reconstructive|aesthet|general practice|general physician"
-    r"|family (clinic|doctor|practice)|primary (care|health)",
+    r"|family (clinic|doctor|practice)|primary (care|health)"
+    # A skin clinic is often tagged as a plain clinic with the speciality only in
+    # the name ("Skin & Hair Clinic"), so it never appears under the dermatology
+    # category. Without these words the fill pass drops exactly those places.
+    r"|skin|derma|cutaneous|tricholog",
     re.I,
 )
 NOT_SKIN_RE = re.compile(

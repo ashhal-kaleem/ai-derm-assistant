@@ -46,6 +46,16 @@ function fitZoom(points, width, height) {
   return MIN_ZOOM;
 }
 
+// A maps search the visitor can act on when this list is empty. Built from the
+// coordinates they shared, so it opens on their own area rather than a guess.
+function mapsSearchUrl(origin) {
+  const query = encodeURIComponent("dermatologist near me");
+  if (origin && typeof origin.lat === "number" && typeof origin.lon === "number") {
+    return "https://www.google.com/maps/search/" + query + "/@" + origin.lat + "," + origin.lon + ",12z";
+  }
+  return "https://www.google.com/maps/search/" + query;
+}
+
 export function render(root) {
   root.innerHTML = `
 <div class="clin-head">
@@ -226,13 +236,40 @@ export function render(root) {
     credit.classList.remove("hidden");
   }
 
-  function renderRows(rows, body) {
+  function renderRows(rows, body, origin) {
     list.innerHTML = "";
     if (!rows.length) {
-      const fallback = "No skin doctors found in this area.";
       const searched = body && typeof body.radius_km === "number" ? body.radius_km : SEARCH_RADIUS_KM;
-      const message = (body && body.message) || fallback;
-      setStatus(statusEl, message + " Searched up to " + searched + " km.", "err");
+      setStatus(
+        statusEl,
+        "No skin doctors are listed within " + searched + " km of this spot.",
+        "err"
+      );
+
+      // An empty list is a fact about the map data, not about the area. Say
+      // which, and leave the visitor somewhere to go.
+      const box = document.createElement("div");
+      box.className = "clinic-empty";
+      box.setAttribute("data-reveal", "");
+      const heading = document.createElement("h3");
+      heading.textContent = "Nothing listed nearby";
+      const explain = document.createElement("p");
+      explain.textContent =
+        "OpenStreetMap, the map data behind this list, has no skin clinic registered within " +
+        searched +
+        " km of this spot. That does not mean there are none: it means nobody has mapped them here yet.";
+      const link = document.createElement("a");
+      link.className = "btn";
+      link.href = mapsSearchUrl(origin);
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = "Search dermatologists on Google Maps";
+      const hint = document.createElement("p");
+      hint.className = "clinic-empty-hint";
+      hint.textContent = "Opens Google Maps in a new tab, centred on where you searched.";
+      box.append(heading, explain, link, hint);
+      list.appendChild(box);
+      reveal(root);
       return;
     }
     showCredit(body);
@@ -310,7 +347,7 @@ export function render(root) {
         return;
       }
       const rows = (body && body.clinics) || [];
-      renderRows(rows, body);
+      renderRows(rows, body, { lat, lon });
       drawMap({ lat, lon }, rows);
     } catch (err) {
       list.innerHTML = "";

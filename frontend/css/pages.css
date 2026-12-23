@@ -52,6 +52,11 @@
 /* clinics */
 /* head and list share the left column, the map owns the right one, and on a
    phone the map moves above the list so it is visible when results arrive. */
+.clinic-empty{max-width:520px;padding:4px 0 8px}
+.clinic-empty h3{font-size:22px;font-weight:400;margin-bottom:10px}
+.clinic-empty p{font-size:17px;line-height:1.45;margin-bottom:16px}
+.clinic-empty .btn{display:inline-block;margin-bottom:10px}
+.clinic-empty-hint{font-size:15px;opacity:.7}
 .clin-grid{display:grid;grid-template-columns:562px 1fr;grid-template-areas:"head map" "list map";column-gap:64px;row-gap:0;padding-top:20px;align-items:start}
 .clin-head{grid-area:head}
 .clin-mapcol{grid-area:map;align-self:start}

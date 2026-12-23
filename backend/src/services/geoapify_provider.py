@@ -36,8 +36,13 @@ logger = logging.getLogger("dermassist.geoapify")
 PLACES_URL = "https://api.geoapify.com/v2/places"
 DERM_CATEGORIES = "healthcare.clinic_or_praxis.dermatology"
 FILL_CATEGORIES = "healthcare.clinic_or_praxis,healthcare.hospital"
-TIMEOUT_SECONDS = 8.0
+# A dense-city dermatology query measured 15.9 s against Geoapify; at 8 s it
+# timed out, the search silently widened, and London came back as one clinic.
+TIMEOUT_SECONDS = 20.0
 RETRY_AFTER_SECONDS = 1.2
+# Why a request failed, in the same vocabulary the Overpass tier uses.
+REASON_BUSY = "busy"
+REASON_BROKEN = "broken"
 SOURCE = "geoapify"
 ATTRIBUTION = "© OpenStreetMap contributors, ODbL 1.0"
 # The fill pass exists for providers who plausibly treat skin. Geoapify's
@@ -56,7 +61,16 @@ NOT_SKIN_RE = re.compile(
 
 
 class GeoapifyError(RuntimeError):
-    """The provider could not answer. The caller falls through to Overpass."""
+    """The provider could not answer.
+
+    `reason` says whether waiting would help ("busy": a timeout, a rate limit, a
+    server error) or not ("broken": a rejected request). The caller surfaces it
+    rather than treating a failed call as an empty result.
+    """
+
+    def __init__(self, message: str, reason: str = REASON_BROKEN) -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 def is_configured() -> bool:
@@ -100,15 +114,18 @@ def _request(categories: str, lat: float, lon: float, radius_m: int, limit: int,
             else:
                 raise
     except urllib.error.HTTPError as exc:
-        raise GeoapifyError(f"HTTP {exc.code} from Geoapify") from exc
+        reason = REASON_BUSY if exc.code in (429, 500, 502, 503, 504) else REASON_BROKEN
+        raise GeoapifyError(f"HTTP {exc.code} from Geoapify", reason) from exc
     except Exception as exc:  # noqa: BLE001 - network layer, any failure means "no live answer"
-        raise GeoapifyError(f"Geoapify request failed: {exc}") from exc
+        # A socket timeout on a slow but healthy query is a busy source, not a
+        # broken one: waiting would have helped.
+        raise GeoapifyError(f"Geoapify request failed: {exc}", REASON_BUSY) from exc
     try:
         payload = json.loads(raw)
     except ValueError as exc:
-        raise GeoapifyError("Geoapify returned a non-JSON body") from exc
+        raise GeoapifyError("Geoapify returned a non-JSON body", REASON_BROKEN) from exc
     if not isinstance(payload, dict):
-        raise GeoapifyError("Geoapify returned an unexpected payload")
+        raise GeoapifyError("Geoapify returned an unexpected payload", REASON_BROKEN)
     return payload.get("features") or []
 
 

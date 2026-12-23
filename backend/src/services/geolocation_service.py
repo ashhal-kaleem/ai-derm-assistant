@@ -321,49 +321,48 @@ class GeolocationService:
 
     # ------------------------------------------------------------------ public
 
-    def _geoapify(self, lat: float, lon: float, radius: float) -> Tuple[List[Dict[str, Any]], bool]:
-        """Geoapify's answer at one radius, and whether it managed to answer at all."""
-        if not geoapify_provider.is_configured():
-            return [], False
-        try:
-            return geoapify_provider.search(lat, lon, radius, MAX_RESULTS), True
-        except geoapify_provider.GeoapifyError as exc:
-            logger.warning("Geoapify unavailable (%s)", exc)
-            return [], False
-
     def search(self, lat: float, lon: float, radius_km: float = 25.0) -> ClinicSearchResult:
         """Geoapify across the widening ladder, then one Overpass attempt.
 
         The ladder is the requested radius and then 50 km, so a town with nothing
-        nearby still gets an answer. Overpass runs once, at the widest radius,
-        because those queries are slow and the public mirrors are unreliable.
+        nearby still gets an answer, and the response says which radius it came
+        from. A call that FAILS is never widened past: that would hand the caller
+        a thin list it cannot tell from a real one. A failure means the source
+        could not answer, so the search goes to Overpass, and if Overpass fails
+        too the request is a 503 with the reason instead of a quiet empty list.
         """
         requested = min(max(1.0, float(radius_km)), 50.0)
         radii = [requested] + [step for step in WIDEN_STEPS if step > requested]
+        widest = radii[-1]
         answered = False
-        for radius in radii:
-            clinics, ok = self._geoapify(lat, lon, radius)
-            answered = answered or ok
-            if clinics:
+
+        if geoapify_provider.is_configured():
+            for radius in radii:
+                try:
+                    clinics = geoapify_provider.search(lat, lon, radius, MAX_RESULTS)
+                except geoapify_provider.GeoapifyError as exc:
+                    logger.warning("Geoapify failed at %s km (%s): %s", radius, exc.reason, exc)
+                    answered = False
+                    break
+                answered = True
+                if clinics:
+                    return ClinicSearchResult(
+                        clinics=clinics,
+                        source=SOURCE_GEOAPIFY,
+                        attribution=geoapify_provider.ATTRIBUTION,
+                        radius_km=radius,
+                    )
+            if answered:
+                # The source answered and knows of nothing here: a real answer,
+                # not worth a slow query to the public mirrors to confirm.
                 return ClinicSearchResult(
-                    clinics=clinics,
+                    clinics=[],
                     source=SOURCE_GEOAPIFY,
                     attribution=geoapify_provider.ATTRIBUTION,
-                    radius_km=radius,
+                    radius_km=widest,
                 )
 
-        widest = radii[-1]
-        if answered:
-            # The source answered and knows of nothing here. That is a real
-            # answer, not a service failure, and it is not worth a slow query to
-            # the public mirrors to confirm it.
-            return ClinicSearchResult(
-                clinics=[],
-                source=SOURCE_GEOAPIFY,
-                attribution=geoapify_provider.ATTRIBUTION,
-                radius_km=widest,
-            )
-
+        # Last resort: Overpass, once, at the widest radius. It can raise.
         return ClinicSearchResult(
             clinics=self.search_clinics(lat=lat, lon=lon, radius_km=widest),
             source=SOURCE_LIVE,

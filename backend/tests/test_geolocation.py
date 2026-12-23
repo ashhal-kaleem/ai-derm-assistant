@@ -325,6 +325,24 @@ def test_overpass_runs_when_geoapify_cannot_answer(monkeypatch):
     assert result.radius_km == 50.0
 
 
+def test_a_failed_call_is_not_widened_past(monkeypatch):
+    """London: a slow dermatology call timed out at 25 km, the search quietly
+    widened to 50 km, and the answer looked like a real one-clinic result."""
+    monkeypatch.setattr(geoapify, "get_settings", lambda: _Key())
+    asked = []
+
+    def failing(lat, lon, radius, limit):
+        asked.append(radius)
+        raise geoapify.GeoapifyError("timed out", "busy")
+
+    monkeypatch.setattr(geoapify, "search", failing)
+    svc = GeolocationService()
+    monkeypatch.setattr(svc, "_query", lambda q: {"elements": []})
+    result = svc.search(*NAGPUR, 25)
+    assert asked == [25.0], "a failure must not be widened past"
+    assert result.source == geo.SOURCE_LIVE
+
+
 def test_route_reports_source_attribution_and_radius(monkeypatch):
     from fastapi.testclient import TestClient
     from src.api.main import app

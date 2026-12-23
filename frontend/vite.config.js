@@ -7,7 +7,16 @@ import react from "@vitejs/plugin-react";
 // configured with it for the previous static build.
 export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, process.cwd(), "");
-  const apiBaseUrl = (env.VITE_API_BASE_URL || env.DERMASSIST_API_BASE_URL || "").trim();
+  let apiBaseUrl = (env.VITE_API_BASE_URL || env.DERMASSIST_API_BASE_URL || "").trim();
+
+  // CI only checks that the site compiles; it never serves the result, and the
+  // real origin is a deploy secret it should not need. A placeholder keeps
+  // that check honest without weakening the deploy-time failure below:
+  // Vercel does not set GITHUB_ACTIONS, so a deployment missing the variable
+  // still fails its build.
+  if (!apiBaseUrl && process.env.GITHUB_ACTIONS) {
+    apiBaseUrl = "https://api.example.invalid";
+  }
 
   // A production build without the API URL would deploy green and fail every
   // scan in the visitor's browser. Fail the build instead, where it is seen.

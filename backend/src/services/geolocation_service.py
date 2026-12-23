@@ -489,12 +489,27 @@ class GeolocationService:
         if not geoapify_provider.is_configured():
             return None
         best = None
+        answered_empty = False
         for radius in radii:
             try:
                 clinics = geoapify_provider.search(lat, lon, radius, MAX_RESULTS)
             except geoapify_provider.GeoapifyError as exc:
                 logger.warning("Geoapify failed at %s km (%s): %s", radius, exc.reason, exc)
-                return best
+                if best is not None:
+                    return best
+                if answered_empty:
+                    # It answered at a smaller radius; a failure widening
+                    # is not "could not answer at all" and must not turn
+                    # an empty area into a 503 (UET Lahore, 2026-12-23).
+                    return ClinicSearchResult(
+                        clinics=[],
+                        source=SOURCE_GEOAPIFY,
+                        attribution=geoapify_provider.ATTRIBUTION,
+                        radius_km=radius,
+                    )
+                return None
+            if not clinics:
+                answered_empty = True
             if clinics:
                 best = ClinicSearchResult(
                     clinics=clinics,

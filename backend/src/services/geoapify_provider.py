@@ -39,7 +39,7 @@ DERM_CATEGORIES = "healthcare.clinic_or_praxis.dermatology"
 FILL_CATEGORIES = "healthcare.clinic_or_praxis,healthcare.hospital"
 # A dense-city dermatology query measured 15.9 s against Geoapify; at 8 s it
 # timed out, the search silently widened, and London came back as one clinic.
-TIMEOUT_SECONDS = 10.0  # parallel passes share this budget; see search()
+TIMEOUT_SECONDS = 15.0  # parallel passes share this budget; see search()
 RETRY_AFTER_SECONDS = 1.2
 # Why a request failed, in the same vocabulary the Overpass tier uses.
 REASON_BUSY = "busy"
@@ -260,9 +260,9 @@ def search(lat: float, lon: float, radius_km: float, limit: int = 12) -> List[Di
     collect("derm", _request(DERM_CATEGORIES, lat, lon, radius_m, limit, key))
     if len(clinics) < 5:
         jobs = [
-            ("fill", lambda: _request(FILL_CATEGORIES, lat, lon, radius_m, 30, key)),
-            ("name", lambda: _request("healthcare", lat, lon, radius_m, 50, key, name="skin")),
-            ("name", lambda: _request("healthcare", lat, lon, radius_m, 50, key, name="derma")),
+            ("fill", lambda: _request(FILL_CATEGORIES, lat, lon, radius_m, 20, key)),
+            ("name", lambda: _request("healthcare", lat, lon, radius_m, 20, key, name="skin")),
+            ("name", lambda: _request("healthcare", lat, lon, radius_m, 20, key, name="derma")),
         ]
         with ThreadPoolExecutor(max_workers=3) as pool:
             futures = [(kind, pool.submit(job)) for kind, job in jobs]

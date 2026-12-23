@@ -163,7 +163,13 @@ class ReportService:
             ],
             [
                 Paragraph("<b>Calibrated Confidence:</b>", self.body_style),
-                Paragraph(f"<b>{conf * 100:.1f}%</b> (Temperature-Scaled)", self.body_style),
+                # An abstention has no class to be confident about, so the
+                # percentage would be a number without a subject. The
+                # uncertainty row next to it carries the meaning.
+                Paragraph(
+                    "<b>Not applicable</b>" if is_abstained else f"<b>{conf * 100:.1f}%</b> (Temperature-Scaled)",
+                    self.body_style,
+                ),
                 Paragraph("<b>Uncertainty Level:</b>", self.body_style),
                 Paragraph(f"<b>{safe_uncertainty}</b>", self.body_style),
             ]

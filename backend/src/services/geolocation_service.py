@@ -29,9 +29,14 @@ logger = logging.getLogger("dermassist.geolocation")
 MAX_RESULTS = 12
 DERM_QUERY_LIMIT = 40  # bounded: a dense city must not return thousands of elements
 FILL_QUERY_LIMIT = 30
-OVERPASS_SERVER_TIMEOUT = 8  # sent inside the query as [timeout:]
-MIRROR_TIMEOUT_SECONDS = 8.0  # per HTTP attempt
-SEARCH_DEADLINE_SECONDS = 20.0  # whole search, retries included
+# Sent inside the query as [timeout:]. A 50 km dermatology query around a
+# mid-sized city takes 12-13 s on a busy mirror and comes back as "runtime
+# error: Query timed out" at 8 s, which reads as a broken mirror and loses
+# the results entirely. Measured: 8 s -> timeout, 25 s -> five clinics in
+# Nagpur in 0.5 s once the query was warm.
+OVERPASS_SERVER_TIMEOUT = 25  # sent inside the query as [timeout:]
+MIRROR_TIMEOUT_SECONDS = 15.0  # per HTTP attempt
+SEARCH_DEADLINE_SECONDS = 30.0  # whole search, retries included
 PRIMARY_ATTEMPTS = 2  # the primary gets one retry with backoff
 RETRY_BACKOFF_SECONDS = 1.2
 CACHE_TTL_SECONDS = 3600.0

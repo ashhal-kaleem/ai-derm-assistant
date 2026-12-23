@@ -91,7 +91,7 @@ Every task follows a strict 4-step atomic verification cycle:
 - [x] **4.2 Screen 1: Scan & Upload Engine** → verified: Aceternity FileUpload, ImageScanLoader laser, BlurText, SoftAurora, Stepper
 - [x] **4.3 Screen 2: Diagnosis, Compare & PDF Export** → verified: Aceternity Compare Grad-CAM slider, 3-tier Risk Badge, Probability distribution, PDF generation
 - [x] **4.4 Screen 3: Longitudinal Lesion History** → verified: Aceternity Timeline, risk escalation flags, scan timeline
-- [x] **4.5 Screen 4: Geolocation Clinic Finder** → verified: 3D Pin, GPS acquisition, radius filter, Google Maps navigation
+- [x] **4.5 Screen 4: Geolocation Clinic Finder** → verified: 3D Pin, GPS acquisition, one fixed 50 km radius (no radius control), Google Maps navigation
 - [x] **4.6 Permanent Medical Disclaimer & Governance Footer** → verified: Regulatory notice, data sovereignty commitment
 ---
 
@@ -173,3 +173,12 @@ Every task follows a strict 4-step atomic verification cycle:
 - Added root `README.md`: measured full-ensemble metrics from `model_v3.json`, explicit compact single-model production warning, local setup (Git LFS, backend, frontend), API table, limitations, and dated deployment status. No public demo link is claimed while the frontend deployment is protected.
 - Updated stale notes to current facts instead of deleting them: Section 1/3 snapshot above, Phase 4/5 deployment lines, `CHANGELOG.md` (3.0.0 dated 2026-12-08 on main, Docker/Render claims removed), `frontend/.env.example` (Vercel API URL, was Render), `backend/.env.example` (worker/JWT/bucket/admin variables), and `docs/architecture.md` (React frontend, Vercel, current Groq model, no sub-250ms claim).
 - Not done in this change: LICENSE choice (owner decision), closing stale PR #18, live deployment config, compact-mode metrics, test/build run.
+
+## 2026-12-23 Clinic search: dead mirrors, silent skips, and a request budget
+- Removed the two dead Overpass mirrors from `OVERPASS_URLS`: kumi.systems answers 200 with an HTML error page (its database is missing) and nchc.org.tw no longer resolves. Re-measured on 2026-12-23 from a clean connection: overpass-api.de answered 502 at capacity in 0.5 s, maps.mail.ru answered 200 in 10.6 s, kumi.systems 200 with the error page, nchc.org.tw no DNS record. The comment above the list now matches what is in it.
+- The Geoapify tier no longer skips silently when `GEOAPIFY_API_KEY` is unset: it logs a warning, because a deployment without the key used to look exactly like a world with no clinics in it.
+- One budget for the whole `/clinics` request (`CLINIC_BUDGET_SECONDS = 30`): Geoapify gets 16 s of it and the live tier 14 s, and both are capped by what is left of the request. Measured on the deployment the same day: Geoapify answers a European query in 9.5-15.4 s, so two passes in a row could spend the 60 s function limit and some requests ended in a 503 after 24 s while a usable answer was still coming.
+- A Geoapify pass that times out no longer throws away what another pass found, and `GeoapifyError` is still raised when every pass failed, so an outage stays different from an empty area. A sparse Geoapify answer with the live tier down is returned instead of a 503.
+- Per-attempt Overpass timeout raised from 6 s to 11 s: the only surviving mirror needed 10.6 s, so a 6 s attempt timeout threw away the one mirror that could answer.
+- Docs corrected to match the code: the README clinic section (there is a bundled India snapshot; Overpass goes first inside India; one radius, no widening ladder) and the frontend's own clinic comment.
+- Verification: `ENVIRONMENT=production .venv/bin/python -m pytest -q` 175 passed; `ruff check src/ tests/ --select F401,F841,G201,F811,F821` clean; `scripts/security_audit.py` 33 passed; `cd frontend && npm run build` passed.

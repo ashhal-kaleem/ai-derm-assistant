@@ -1,11 +1,17 @@
-"""Geolocation service: nearby dermatologists, Geoapify first and Overpass last.
+"""Geolocation service: nearby dermatologists from two live tiers and one snapshot.
 
-Geoapify is the places source: it covers the whole planet and its answers carry
-their own categories, so a dermatologist is one because the data says so. There
-is no bundled dataset: a snapshot of one country was a ceiling, not a source.
+Geoapify is the worldwide places source: its answers carry their own categories,
+so a dermatologist is one because the data says so. Inside India the live
+OpenStreetMap tier goes first, because that is where the Indian dermatology data
+lives; outside India Geoapify goes first.
 
-Overpass is the last resort. It is free and public, so it fails in ways that look
-alike from the outside: an instance at capacity answers 502, one with a broken
+There is a bundled dataset: a dated India snapshot
+(backend/data/india_health_facilities.json.gz). It tops up a thin live answer
+inside India and answers as the last resort when both live tiers fail, and it is
+never used outside its coverage.
+
+Overpass is free and public, so it fails in ways that look alike from the
+outside: an instance at capacity answers 502, one with a broken
 database answers 200 with an HTML error page, and one that is simply gone times
 out. This module keeps those apart, because the user-facing message and whether
 a retry is worth it depend on which one happened.
@@ -689,9 +695,10 @@ class GeolocationService:
         all the result says so with the reason, so a source outage never reads as
         "no skin doctors here".
 
-        The ladder is the requested radius and then 50 km, so a town with nothing
-        nearby still gets an answer, and the response says which radius it came
-        from.
+        One radius goes out per request (the page asks for the widest the API
+        allows); there is no widening ladder, and the response says which radius
+        the list came from. Every tier shares one request deadline, so a slow
+        source cannot spend the whole request on its own.
         """
         requested = min(max(1.0, float(radius_km)), 50.0)
         radii = [requested]

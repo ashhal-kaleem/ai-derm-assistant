@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   single-model production warning, local setup, and deployment status.
 
 ### Fixed
+- Clinic search: dropped the two dead Overpass mirrors (kumi.systems answers 200
+  with an HTML error page, nchc.org.tw no longer resolves), raised the
+  per-attempt mirror timeout to the 10.6 s the surviving mirror needs, logged the
+  previously silent skip when `GEOAPIFY_API_KEY` is unset, and put the whole
+  `/clinics` request on one 30 s budget (Geoapify 16 s, live tier 14 s) so a slow
+  worldwide tier cannot spend the function limit or turn a usable answer into a
+  503.
 - Stale documentation: `CONTEXT.md` and `docs/architecture.md` now describe
   the Vercel deployment (not Render/Streamlit); `frontend/.env.example` points
   at the Vercel API instead of the retired Render URL;

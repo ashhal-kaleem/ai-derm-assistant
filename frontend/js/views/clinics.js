@@ -240,9 +240,15 @@ export function render(root) {
     list.innerHTML = "";
     if (!rows.length) {
       const searched = body && typeof body.radius_km === "number" ? body.radius_km : SEARCH_RADIUS_KM;
+      // An empty list is only a fact about the area when a second source agreed.
+      // When the confirming source failed, the page says so instead of telling
+      // the visitor their area has no skin doctors.
+      const unconfirmed = !!(body && body.status === "unconfirmed");
       setStatus(
         statusEl,
-        "No skin doctors are listed within " + searched + " km of this spot.",
+        unconfirmed
+          ? body.message || "The live map data could not be checked, so this list may be incomplete."
+          : "No skin doctors are listed within " + searched + " km of this spot.",
         "err"
       );
 
@@ -252,12 +258,15 @@ export function render(root) {
       box.className = "clinic-empty";
       box.setAttribute("data-reveal", "");
       const heading = document.createElement("h3");
-      heading.textContent = "Nothing listed nearby";
+      heading.textContent = unconfirmed ? "Could not check nearby" : "Nothing listed nearby";
       const explain = document.createElement("p");
-      explain.textContent =
-        "OpenStreetMap, the map data behind this list, has no skin clinic registered within " +
-        searched +
-        " km of this spot. That does not mean there are none: it means nobody has mapped them here yet.";
+      explain.textContent = unconfirmed
+        ? "The live map data behind this list could not be reached just now, so it may be missing skin clinics that exist within " +
+          searched +
+          " km of this spot. Try again in a minute, or search the map directly."
+        : "OpenStreetMap, the map data behind this list, has no skin clinic registered within " +
+          searched +
+          " km of this spot. That does not mean there are none: it means nobody has mapped them here yet.";
       const link = document.createElement("a");
       link.className = "btn";
       link.href = mapsSearchUrl(origin);

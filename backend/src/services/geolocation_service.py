@@ -55,6 +55,14 @@ USER_MESSAGES = {
     REASON_UNREACHABLE: "The map data service could not be reached. Check your connection and try again.",
 }
 
+# Used when Geoapify answered empty and the live tier could not confirm that
+# answer. An empty list is only honest when a second source agreed with it.
+UNCONFIRMED_MESSAGES = {
+    REASON_BUSY: "The map data service is busy right now, so this list may be missing skin doctors that exist. Please try again in a minute.",
+    REASON_BROKEN: "The map data service is not responding correctly right now, so this list may be missing skin doctors that exist.",
+    REASON_UNREACHABLE: "The live map data could not be reached, so this list may be missing skin doctors that exist.",
+}
+
 _BUSY_STATUS_CODES = (429, 500, 502, 503, 504)
 
 # Which source answered, so the page can say where its data came from.
@@ -78,6 +86,9 @@ class ClinicSearchResult:
     source: str
     attribution: str
     radius_km: float = 0.0
+    # Set only when the empty answer could not be confirmed by a second source:
+    # the reason string (busy / broken / unreachable) of that failed confirmation.
+    unconfirmed: Optional[str] = None
 
 
 def calculate_haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -368,9 +379,17 @@ class GeolocationService:
                     live = self.search_clinics(lat=lat, lon=lon, radius_km=widest)
                 except ClinicSearchError as exc:
                     # The confirmation failed, so the Geoapify answer stands and
-                    # the visitor still gets an answer instead of a 503.
+                    # the visitor still gets an answer instead of a 503. It is
+                    # flagged as unconfirmed, because Geoapify is known to answer
+                    # empty where clinics exist and a second source never agreed.
                     logger.warning("Geoapify empty and Overpass unavailable (%s): %s", exc.reason, exc)
-                    live = []
+                    return ClinicSearchResult(
+                        clinics=[],
+                        source=SOURCE_GEOAPIFY,
+                        attribution=geoapify_provider.ATTRIBUTION,
+                        radius_km=widest,
+                        unconfirmed=exc.reason,
+                    )
                 if live:
                     return ClinicSearchResult(
                         clinics=live,

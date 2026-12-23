@@ -51,6 +51,8 @@ from src.domain.models import (
 from src.services.geocoding import GeocodeError, geocode
 from src.services.geolocation_service import (
     EMPTY_MESSAGE,
+    REASON_UNREACHABLE,
+    UNCONFIRMED_MESSAGES,
     ClinicSearchError,
     GeolocationService,
 )
@@ -491,6 +493,19 @@ def find_nearby_clinics(
             reason=exc.reason,
         )
         return JSONResponse(status_code=503, content=body.model_dump())
+    if result.unconfirmed:
+        # Geoapify answered empty and the live tier could not confirm it. Saying
+        # "nothing here" would be a guess dressed as a fact, so the body says the
+        # list is unconfirmed and carries the reason.
+        return ClinicSearchResponse(
+            clinics=[],
+            status="unconfirmed",
+            message=UNCONFIRMED_MESSAGES.get(result.unconfirmed, UNCONFIRMED_MESSAGES[REASON_UNREACHABLE]),
+            source=result.source,
+            attribution=result.attribution,
+            radius_km=result.radius_km or radius_km,
+            reason=result.unconfirmed,
+        )
     return ClinicSearchResponse(
         clinics=[ClinicItem(**c) for c in result.clinics],
         message=None if result.clinics else EMPTY_MESSAGE,

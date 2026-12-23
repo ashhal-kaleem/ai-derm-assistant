@@ -296,19 +296,72 @@ def test_an_empty_radius_is_widened_to_50(monkeypatch):
     assert result.radius_km == 50.0
 
 
-def test_an_empty_geoapify_answer_is_a_real_answer(monkeypatch):
-    """The source answered and knows of nothing here: that is not a service
-    failure, and Overpass is not consulted to confirm it."""
+def test_an_empty_geoapify_answer_is_confirmed_against_overpass(monkeypatch):
+    """Geoapify answers empty above about 25 km even where clinics exist, so its
+    empty answer is a claim, not a fact: the live tier has to agree before the
+    page tells a visitor there is nothing near them."""
     _with_geoapify(monkeypatch, {})
+    asked = []
 
-    def overpass_must_not_run(*args, **kwargs):
-        raise AssertionError("Overpass should not run when Geoapify answered")
+    def live_tier(self, lat, lon, radius_km):
+        asked.append(radius_km)
+        return []
 
-    monkeypatch.setattr(GeolocationService, "search_clinics", overpass_must_not_run)
+    monkeypatch.setattr(GeolocationService, "search_clinics", live_tier)
     result = GeolocationService().search(*NAGPUR, 25)
+    assert asked == [50.0], "an empty Geoapify answer must be confirmed at the widest radius"
     assert result.clinics == []
     assert result.source == geo.SOURCE_GEOAPIFY
     assert result.radius_km == 50.0
+    assert result.unconfirmed is None, "two sources agreed, so the empty list stands"
+
+
+def test_overpass_rescues_an_empty_geoapify_answer(monkeypatch):
+    """Nagpur: Geoapify returned nothing at 50 km while Overpass held five
+    dermatologists. The live tier's list is the answer, and it says so."""
+    _with_geoapify(monkeypatch, {})
+    found = [_clinic("Corium Skin Clinic", 21.13, 79.06, 2.61)]
+    monkeypatch.setattr(GeolocationService, "search_clinics", lambda self, **kw: found)
+    result = GeolocationService().search(*NAGPUR, 25)
+    assert result.source == geo.SOURCE_LIVE
+    assert [c["name"] for c in result.clinics] == ["Corium Skin Clinic"]
+    assert result.radius_km == 50.0
+
+
+def test_an_unconfirmed_empty_answer_says_so(monkeypatch):
+    """When the confirming source fails, the empty list is not evidence that the
+    area has no skin doctors, so the result carries the reason instead of
+    pretending the search was conclusive."""
+    _with_geoapify(monkeypatch, {})
+
+    def broken(self, **kwargs):
+        raise ClinicSearchError("all Overpass mirrors failed", geo.REASON_BUSY)
+
+    monkeypatch.setattr(GeolocationService, "search_clinics", broken)
+    result = GeolocationService().search(*NAGPUR, 25)
+    assert result.clinics == []
+    assert result.unconfirmed == geo.REASON_BUSY
+    assert result.radius_km == 50.0
+
+
+def test_route_marks_an_unconfirmed_empty_answer(monkeypatch):
+    from fastapi.testclient import TestClient
+    from src.api.main import app
+
+    _with_geoapify(monkeypatch, {})
+
+    def broken(self, **kwargs):
+        raise ClinicSearchError("all Overpass mirrors failed", geo.REASON_UNREACHABLE)
+
+    monkeypatch.setattr(GeolocationService, "search_clinics", broken)
+    with TestClient(app) as client:
+        response = client.get("/clinics?lat=21.1458&lon=79.0882")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["clinics"] == []
+    assert body["status"] == "unconfirmed"
+    assert body["reason"] == geo.REASON_UNREACHABLE
+    assert "may be missing" in body["message"]
 
 
 def test_overpass_runs_when_geoapify_cannot_answer(monkeypatch):

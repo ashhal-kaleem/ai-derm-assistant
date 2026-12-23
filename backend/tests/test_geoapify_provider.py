@@ -2,6 +2,7 @@
 break a request when it is configured but failing."""
 
 import json
+import time
 import urllib.error
 
 import pytest
@@ -161,7 +162,7 @@ def test_failing_geoapify_falls_through_to_overpass(monkeypatch):
 
     monkeypatch.setattr(geoapify, "search", boom)
     svc = GeolocationService()
-    monkeypatch.setattr(svc, "_query", lambda query: {"elements": [
+    monkeypatch.setattr(svc, "_query", lambda query, *a, **k: {"elements": [
         {"type": "node", "lat": 51.5074, "lon": -0.1278,
          "tags": {"healthcare": "doctor", "healthcare:speciality": "dermatology", "name": "London Skin Clinic"}},
     ]})
@@ -173,7 +174,7 @@ def test_failing_geoapify_falls_through_to_overpass(monkeypatch):
 def test_configured_geoapify_answers_before_overpass(monkeypatch):
     monkeypatch.setattr(geoapify, "get_settings", lambda: _Settings())
     # A full list (MAX_RESULTS) needs no Overpass top-up.
-    monkeypatch.setattr(geoapify, "search", lambda lat, lon, radius, limit: [
+    monkeypatch.setattr(geoapify, "search", lambda lat, lon, radius, limit, deadline=None: [
         {"name": "Geo Clinic", "lat": lat, "lon": lon, "distance_km": 0.4 + i, "address": None,
          "phone": None, "category": "Dermatology", "is_dermatology": True,
          "directions_url": "https://www.google.com/maps/dir/?api=1&destination=51.5,-0.1"}
@@ -227,7 +228,7 @@ def test_a_dental_centre_is_never_a_dermatologist(monkeypatch):
     # Dermatologist from a stray OSM category. The name wins.
     monkeypatch.setattr(geoapify, "get_settings", lambda: _Settings())
 
-    def fake_request(categories, lat, lon, radius_m, limit, key, name=None):
+    def fake_request(categories, lat, lon, radius_m, limit, key, name=None, timeout=None):
         if "dermatology" in categories:
             return [{"properties": {
                 "name": "Manji Dental & Healthcare Centre", "lat": lat, "lon": lon,
@@ -246,7 +247,7 @@ def test_name_pass_finds_skin_clinic_the_categories_miss(monkeypatch):
     # dermatologists but badged "Skin clinic", not "Dermatologist".
     monkeypatch.setattr(geoapify, "get_settings", lambda: _Settings())
 
-    def fake_request(categories, lat, lon, radius_m, limit, key, name=None):
+    def fake_request(categories, lat, lon, radius_m, limit, key, name=None, timeout=None):
         if name == "skin":
             return [{"properties": {
                 "name": "Cavalry Institute of Skin Disorders",
@@ -261,3 +262,64 @@ def test_name_pass_finds_skin_clinic_the_categories_miss(monkeypatch):
     assert [c["name"] for c in out] == ["Cavalry Institute of Skin Disorders"]
     assert out[0]["is_dermatology"] is False
     assert out[0]["category"] == "Skin clinic"
+
+
+def test_a_timed_out_pass_keeps_what_another_pass_found(monkeypatch):
+    """A slow category pass must not throw away the clinics a name pass found:
+    around Lahore the dermatology category knows nothing."""
+    monkeypatch.setattr(geoapify, "get_settings", lambda: _Settings())
+
+    def fake_request(categories, lat, lon, radius_m, limit, key, name=None, timeout=None):
+        if "dermatology" in categories:
+            raise geoapify.GeoapifyError("Geoapify request failed: timed out", geoapify.REASON_BUSY)
+        if name == "skin":
+            return [{"properties": {
+                "name": "Cavalry Institute of Skin Disorders",
+                "lat": lat + 0.01, "lon": lon,
+                "categories": ["healthcare.clinic_or_praxis"],
+                "formatted": "Lahore, Pakistan",
+            }}]
+        return []
+
+    monkeypatch.setattr(geoapify, "_request", fake_request)
+    out = geoapify.search(31.5056, 74.3460, 10)
+    assert [c["name"] for c in out] == ["Cavalry Institute of Skin Disorders"]
+
+
+def test_every_pass_failing_is_an_outage_not_an_empty_area(monkeypatch):
+    """When no pass answered, the caller must hear "could not answer", so it can
+    say the source is down instead of claiming the area has no clinics."""
+    monkeypatch.setattr(geoapify, "get_settings", lambda: _Settings())
+
+    def fake_request(*args, **kwargs):
+        raise geoapify.GeoapifyError("Geoapify request failed: timed out", geoapify.REASON_BUSY)
+
+    monkeypatch.setattr(geoapify, "_request", fake_request)
+    with pytest.raises(geoapify.GeoapifyError):
+        geoapify.search(51.5074, -0.1278, 10)
+
+
+def test_a_pass_gets_only_the_time_left_in_the_request(monkeypatch):
+    """Measured 2026-12-23: one pass took 9.5-15.4 s, so every pass is handed the
+    time left in the clinic request, never the full per-request timeout."""
+    seen = []
+    monkeypatch.setattr(geoapify, "get_settings", lambda: _Settings())
+
+    def fake_request(categories, lat, lon, radius_m, limit, key, name=None, timeout=None):
+        seen.append(timeout)
+        return []
+
+    monkeypatch.setattr(geoapify, "_request", fake_request)
+    geoapify.search(51.5074, -0.1278, 10, deadline=time.monotonic() + 4.0)
+    assert seen and all(value <= 4.0 for value in seen), seen
+
+
+def test_an_exhausted_budget_is_an_error_not_an_empty_answer(monkeypatch):
+    monkeypatch.setattr(geoapify, "get_settings", lambda: _Settings())
+
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("no request may go out once the budget is gone")
+
+    monkeypatch.setattr(geoapify, "_request", must_not_run)
+    with pytest.raises(geoapify.GeoapifyError):
+        geoapify.search(51.5074, -0.1278, 10, deadline=time.monotonic() - 1)

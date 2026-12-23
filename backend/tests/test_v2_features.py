@@ -122,7 +122,7 @@ def test_nearby_clinics_endpoint(monkeypatch):
     monkeypatch.setattr(
         GeolocationService,
         "search_clinics",
-        lambda self, lat, lon, radius_km=10.0: mock_clinics,
+        lambda self, lat, lon, radius_km=10.0, deadline=None: mock_clinics,
     )
     response = client.get("/clinics?lat=31.5204&lon=74.3587")
     assert response.status_code == 200

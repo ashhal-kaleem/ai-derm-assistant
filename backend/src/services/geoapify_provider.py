@@ -97,7 +97,7 @@ def _distance_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 
 
 def _request(categories: str, lat: float, lon: float, radius_m: int, limit: int, key: str,
-             name: Optional[str] = None) -> List[Dict[str, Any]]:
+             name: Optional[str] = None, timeout: float = TIMEOUT_SECONDS) -> List[Dict[str, Any]]:
     params = {
         "categories": categories,
         "filter": f"circle:{lon},{lat},{int(radius_m)}",
@@ -113,13 +113,13 @@ def _request(categories: str, lat: float, lon: float, radius_m: int, limit: int,
     url = PLACES_URL + "?" + urllib.parse.urlencode(params)
     try:
         try:
-            with urllib.request.urlopen(url, timeout=TIMEOUT_SECONDS) as response:
+            with urllib.request.urlopen(url, timeout=timeout) as response:
                 raw = response.read().decode("utf-8")
         except urllib.error.HTTPError as exc:
             if exc.code == 429:
                 # The free plan rate-limits bursts; one short retry is enough.
                 time.sleep(RETRY_AFTER_SECONDS)
-                with urllib.request.urlopen(url, timeout=TIMEOUT_SECONDS) as response:
+                with urllib.request.urlopen(url, timeout=timeout) as response:
                     raw = response.read().decode("utf-8")
             else:
                 raise
@@ -200,15 +200,41 @@ def _fill_relevant(name: str) -> bool:
     return bool(FILL_RELEVANT_RE.search(name))
 
 
-def search(lat: float, lon: float, radius_km: float, limit: int = 12) -> List[Dict[str, Any]]:
+def search(
+    lat: float,
+    lon: float,
+    radius_km: float,
+    limit: int = 12,
+    deadline: Optional[float] = None,
+) -> List[Dict[str, Any]]:
     """Dermatologists first, then general clinics filling the remaining slots.
 
     Raises GeoapifyError when the provider is unusable (unset key, HTTP error,
-    bad payload) so the caller can fall through to the next live tier.
+    bad payload) so the caller can fall through to the next live tier. A pass
+    that times out after another pass already answered is not that: its places
+    are kept and the search returns what it found.
+
+    `deadline` is the clinic request's deadline on the time.monotonic clock.
+    Each pass may only spend the time that is left, because Geoapify measured
+    9.5-15.4 s for a European query on 2026-12-23 and two passes in a row were
+    enough to spend the whole serverless function limit.
     """
     key = get_settings().GEOAPIFY_API_KEY
     if not is_real_secret(key):
         raise GeoapifyError("GEOAPIFY_API_KEY is not configured")
+
+    def budget() -> float:
+        """Seconds one pass may take: the per-request cap, or what is left of the request."""
+        if deadline is None:
+            return TIMEOUT_SECONDS
+        return min(TIMEOUT_SECONDS, deadline - time.monotonic())
+
+    if budget() <= 1.0:
+        # Nothing left to spend: that is "could not answer", never "nothing here".
+        raise GeoapifyError("the clinic request ran out of time before Geoapify", REASON_BUSY)
+
+    failures: List[GeoapifyError] = []
+    answered = 0
 
     radius_m = int(min(max(1.0, float(radius_km)), 50.0) * 1000)
     clinics: List[Dict[str, Any]] = []
@@ -257,23 +283,39 @@ def search(lat: float, lon: float, radius_km: float, limit: int = 12) -> List[Di
             seen.add(key_tuple)
             clinics.append(clinic)
 
-    collect("derm", _request(DERM_CATEGORIES, lat, lon, radius_m, limit, key))
-    if len(clinics) < 5:
+    try:
+        collect("derm", _request(DERM_CATEGORIES, lat, lon, radius_m, limit, key, timeout=budget()))
+        answered += 1
+    except GeoapifyError as exc:
+        # A slow or refused category pass must not throw the rest away: around
+        # Gulberg, Lahore the dermatology category knows nothing while the name
+        # passes find the neighbourhood skin clinics.
+        failures.append(exc)
+        logger.warning("Geoapify derm pass failed (%s): %s", exc.reason, exc)
+
+    if len(clinics) < 5 and budget() > 1.0:
         jobs = [
-            ("fill", lambda: _request(FILL_CATEGORIES, lat, lon, radius_m, 20, key)),
-            ("name", lambda: _request("healthcare", lat, lon, radius_m, 20, key, name="skin")),
-            ("name", lambda: _request("healthcare", lat, lon, radius_m, 20, key, name="derma")),
+            ("fill", lambda: _request(FILL_CATEGORIES, lat, lon, radius_m, 20, key, timeout=budget())),
+            ("name", lambda: _request("healthcare", lat, lon, radius_m, 20, key, name="skin", timeout=budget())),
+            ("name", lambda: _request("healthcare", lat, lon, radius_m, 20, key, name="derma", timeout=budget())),
         ]
         with ThreadPoolExecutor(max_workers=3) as pool:
             futures = [(kind, pool.submit(job)) for kind, job in jobs]
             for kind, future in futures:
                 try:
                     collect(kind, future.result())
+                    answered += 1
                 except GeoapifyError as exc:
                     # One pass failing (a rejected category, a rate limit)
                     # must not throw away what the other passes found; at
                     # UET a bad name-pass category emptied the whole list.
+                    failures.append(exc)
                     logger.warning("Geoapify %s pass failed (%s): %s", kind, exc.reason, exc)
+
+    if not answered:
+        # Every pass failed. That is an outage, not an empty area, and the caller
+        # decides what to tell the visitor: raising keeps the two apart.
+        raise failures[0]
 
     clinics.sort(key=lambda c: (
         not (c["is_dermatology"] or c["category"] == "Skin clinic"),

@@ -139,7 +139,7 @@ class ClinicSearchResponse(BaseModel):
     clinics: List[ClinicItem]
     status: str = "ok"
     message: Optional[str] = None
-    # Which source answered: "geoapify", or "overpass" as the last resort.
+    # Which source answered: "overpass" (live OpenStreetMap) or "geoapify".
     source: Optional[str] = None
     # The OSM attribution the licence requires; the page prints it with the data.
     attribution: Optional[str] = None

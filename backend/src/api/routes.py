@@ -476,8 +476,10 @@ def find_nearby_clinics(
     """
     Nearby dermatologists and skin clinics.
 
-    Answered by Geoapify, with Overpass as the last resort. An empty list is a
-    real answer; 503 means every source failed.
+    Two sources everywhere. Inside India the live OpenStreetMap tier goes first,
+    outside it Geoapify goes first. Whichever answers first with something wins;
+    an empty answer is never final until the other source has been asked too.
+    503 means both sources failed.
     """
     try:
         result = geo_service.search(lat=lat, lon=lon, radius_km=radius_km)

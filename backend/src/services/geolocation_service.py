@@ -29,16 +29,28 @@ logger = logging.getLogger("dermassist.geolocation")
 MAX_RESULTS = 12
 DERM_QUERY_LIMIT = 40  # bounded: a dense city must not return thousands of elements
 FILL_QUERY_LIMIT = 30
-# Sent inside the query as [timeout:]. A 50 km dermatology query around a
-# mid-sized city takes 12-13 s on a busy mirror and comes back as "runtime
-# error: Query timed out" at 8 s, which reads as a broken mirror and loses
-# the results entirely. Measured: 8 s -> timeout, 25 s -> five clinics in
-# Nagpur in 0.5 s once the query was warm.
+# Sent inside the query as [timeout:]. Measured on 2026-12-23 from a clean
+# connection, 50 km Nagpur dermatology query: overpass-api.de answers in 0.5 s
+# when it is not at capacity, and the slow global mirror (maps.mail.ru) in 7 s;
+# a busy server answers 502 "at capacity" in 0.5 s instead. The old 8 s query
+# cap turned a slow-but-working server into "runtime error: Query timed out"
+# and threw the results away, so the query allows 25 s and the client allows 30 s.
 OVERPASS_SERVER_TIMEOUT = 25  # sent inside the query as [timeout:]
-MIRROR_TIMEOUT_SECONDS = 15.0  # per HTTP attempt
-SEARCH_DEADLINE_SECONDS = 30.0  # whole search, retries included
+MIRROR_TIMEOUT_SECONDS = 30.0  # per HTTP attempt, above the measured 7 s answer
+SEARCH_DEADLINE_SECONDS = 40.0  # whole search, both mirrors and the retry included
 PRIMARY_ATTEMPTS = 2  # the primary gets one retry with backoff
 RETRY_BACKOFF_SECONDS = 1.2
+
+# India, as a bounding box: simple and fast, and a border coordinate that runs
+# both sources costs nothing but a second lookup. Chosen over a country lookup
+# because it needs no network and no dataset.
+INDIA_LAT_MIN, INDIA_LAT_MAX = 6.5, 37.5
+INDIA_LON_MIN, INDIA_LON_MAX = 68.0, 97.5
+
+
+def in_india(lat: float, lon: float) -> bool:
+    """True inside India's bounding box. Only decides which source goes first."""
+    return INDIA_LAT_MIN <= lat <= INDIA_LAT_MAX and INDIA_LON_MIN <= lon <= INDIA_LON_MAX
 CACHE_TTL_SECONDS = 3600.0
 CACHE_MAX_ENTRIES = 256
 DERM_KEYWORDS = ("derma", "skin", "cutaneous", "laser", "aesthetic", "cosmetic")
@@ -168,10 +180,14 @@ class GeolocationService:
 
     CACHE_TTL_SECONDS = CACHE_TTL_SECONDS
 
+    # Only global instances: a regional mirror (overpass.osm.ch) answers 200 with
+    # zero elements for India, which is indistinguishable from a real empty answer.
+    # kumi.systems and private.coffee were dropped on 2026-12-23: both answer 200
+    # with "runtime error: open64: 2 No such file or directory /opt/osm/db//osm3s_osm_base",
+    # i.e. their database is missing, so they can never answer.
     OVERPASS_URLS = (
         "https://overpass-api.de/api/interpreter",
-        "https://overpass.kumi.systems/api/interpreter",
-        "https://overpass.private.coffee/api/interpreter",
+        "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
     )
 
     def __init__(self) -> None:
@@ -337,79 +353,120 @@ class GeolocationService:
 
     # ------------------------------------------------------------------ public
 
+    def _geoapify_ladder(self, lat: float, lon: float, radii: List[float]) -> Optional[ClinicSearchResult]:
+        """Geoapify across the widening ladder.
+
+        Returns None when it could not answer at all, and an empty result when it
+        answered and knows of nothing. The two are different facts and the caller
+        treats them differently.
+        """
+        if not geoapify_provider.is_configured():
+            return None
+        for radius in radii:
+            try:
+                clinics = geoapify_provider.search(lat, lon, radius, MAX_RESULTS)
+            except geoapify_provider.GeoapifyError as exc:
+                logger.warning("Geoapify failed at %s km (%s): %s", radius, exc.reason, exc)
+                return None
+            if clinics:
+                return ClinicSearchResult(
+                    clinics=clinics,
+                    source=SOURCE_GEOAPIFY,
+                    attribution=geoapify_provider.ATTRIBUTION,
+                    radius_km=radius,
+                )
+        return ClinicSearchResult(
+            clinics=[],
+            source=SOURCE_GEOAPIFY,
+            attribution=geoapify_provider.ATTRIBUTION,
+            radius_km=radii[-1],
+        )
+
+    def _live(self, lat: float, lon: float, radius_km: float) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+        """Overpass at one radius: the places it found, and why it failed if it did."""
+        try:
+            return self.search_clinics(lat=lat, lon=lon, radius_km=radius_km), None
+        except ClinicSearchError as exc:
+            logger.warning("Overpass could not answer (%s): %s", exc.reason, exc)
+            return [], exc.reason
+
     def search(self, lat: float, lon: float, radius_km: float = 25.0) -> ClinicSearchResult:
-        """Geoapify across the widening ladder, then one Overpass attempt.
+        """Two sources everywhere, and an empty answer is never final.
+
+        Inside India the live OpenStreetMap tier goes first, because that is where
+        the dermatology data for Indian clinics lives; outside India Geoapify goes
+        first, because its coverage is better there. Whichever answers first with
+        something wins. When the first source answers EMPTY, the second one is
+        always asked before the visitor is told there is nothing near them: an
+        empty answer from one source is a claim, not a fact. When both come back
+        empty the page offers the map instead, and when one could not answer at
+        all the result says so with the reason, so a source outage never reads as
+        "no skin doctors here".
 
         The ladder is the requested radius and then 50 km, so a town with nothing
         nearby still gets an answer, and the response says which radius it came
-        from. A call that FAILS is never widened past: that would hand the caller
-        a thin list it cannot tell from a real one. A failure means the source
-        could not answer, so the search goes to Overpass, and if Overpass fails
-        too the request is a 503 with the reason instead of a quiet empty list.
+        from.
         """
         requested = min(max(1.0, float(radius_km)), 50.0)
         radii = [requested] + [step for step in WIDEN_STEPS if step > requested]
         widest = radii[-1]
-        answered = False
+        india = in_india(lat, lon)
 
-        if geoapify_provider.is_configured():
-            for radius in radii:
-                try:
-                    clinics = geoapify_provider.search(lat, lon, radius, MAX_RESULTS)
-                except geoapify_provider.GeoapifyError as exc:
-                    logger.warning("Geoapify failed at %s km (%s): %s", radius, exc.reason, exc)
-                    answered = False
-                    break
-                answered = True
-                if clinics:
-                    return ClinicSearchResult(
-                        clinics=clinics,
-                        source=SOURCE_GEOAPIFY,
-                        attribution=geoapify_provider.ATTRIBUTION,
-                        radius_km=radius,
-                    )
-            if answered:
-                # Geoapify answers empty above about 25 km even where clinics
-                # exist: a 50 km circle around Mumbai returns nothing, and a
-                # 50 km circle around Nagpur returned nothing while Overpass
-                # held five dermatologists. So its empty answer is not proof
-                # that there is nothing here. Ask the live tier before telling
-                # the visitor their area has no skin doctors.
-                try:
-                    live = self.search_clinics(lat=lat, lon=lon, radius_km=widest)
-                except ClinicSearchError as exc:
-                    # The confirmation failed, so the Geoapify answer stands and
-                    # the visitor still gets an answer instead of a 503. It is
-                    # flagged as unconfirmed, because Geoapify is known to answer
-                    # empty where clinics exist and a second source never agreed.
-                    logger.warning("Geoapify empty and Overpass unavailable (%s): %s", exc.reason, exc)
-                    return ClinicSearchResult(
-                        clinics=[],
-                        source=SOURCE_GEOAPIFY,
-                        attribution=geoapify_provider.ATTRIBUTION,
-                        radius_km=widest,
-                        unconfirmed=exc.reason,
-                    )
-                if live:
-                    return ClinicSearchResult(
-                        clinics=live,
-                        source=SOURCE_LIVE,
-                        attribution=LIVE_ATTRIBUTION,
-                        radius_km=widest,
-                    )
+        if india:
+            live, live_failure = self._live(lat, lon, widest)
+            if live:
                 return ClinicSearchResult(
-                    clinics=[],
-                    source=SOURCE_GEOAPIFY,
-                    attribution=geoapify_provider.ATTRIBUTION,
+                    clinics=live,
+                    source=SOURCE_LIVE,
+                    attribution=LIVE_ATTRIBUTION,
                     radius_km=widest,
                 )
+            geo = self._geoapify_ladder(lat, lon, radii)
+            if geo and geo.clinics:
+                return geo
+            if geo is None and live_failure:
+                # Neither source answered: that is an outage, and the route turns
+                # it into a 503 with the reason instead of an empty list.
+                raise ClinicSearchError("no source could answer", live_failure)
+            return ClinicSearchResult(
+                clinics=[],
+                source=SOURCE_GEOAPIFY if geo is not None else SOURCE_LIVE,
+                attribution=geoapify_provider.ATTRIBUTION if geo is not None else LIVE_ATTRIBUTION,
+                radius_km=widest,
+                unconfirmed=live_failure,
+            )
 
-        # Last resort: Overpass, once, at the widest radius. It can raise.
+        geo = self._geoapify_ladder(lat, lon, radii)
+        if geo and geo.clinics:
+            return geo
+        live, live_failure = self._live(lat, lon, widest)
+        if live:
+            return ClinicSearchResult(
+                clinics=live,
+                source=SOURCE_LIVE,
+                attribution=LIVE_ATTRIBUTION,
+                radius_km=widest,
+            )
+        if geo is None and live_failure:
+            raise ClinicSearchError("no source could answer", live_failure)
+        if geo is not None:
+            # Geoapify answered empty. That stands as a real empty answer only if
+            # the live tier answered too; if it failed, the empty list is
+            # unconfirmed and the page must not claim the area has nothing.
+            return ClinicSearchResult(
+                clinics=[],
+                source=SOURCE_GEOAPIFY,
+                attribution=geoapify_provider.ATTRIBUTION,
+                radius_km=widest,
+                unconfirmed=live_failure,
+            )
+        # Geoapify could not answer either, so this is an outage, not an empty area.
         return ClinicSearchResult(
-            clinics=self.search_clinics(lat=lat, lon=lon, radius_km=widest),
+            clinics=[],
             source=SOURCE_LIVE,
             attribution=LIVE_ATTRIBUTION,
             radius_km=widest,
+            unconfirmed=live_failure,
         )
 
     def search_clinics(self, lat: float, lon: float, radius_km: float = 10.0) -> List[Dict[str, Any]]:

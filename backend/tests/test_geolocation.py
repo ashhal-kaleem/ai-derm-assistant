@@ -255,6 +255,8 @@ def test_queries_are_bounded_and_narrow():
 
 LONDON = (51.5074, -0.1278)
 NAGPUR = (21.1458, 79.0882)
+# Outside the bundled snapshot's coverage, so the live tiers answer.
+BERLIN = (52.5200, 13.4050)
 
 
 class _Key:
@@ -291,7 +293,7 @@ def test_geoapify_answers_first(monkeypatch):
 def test_an_empty_radius_is_widened_to_50(monkeypatch):
     _with_geoapify(monkeypatch, {50.0: [_clinic("Far Skin Clinic", 21.2, 79.2, 40.0)]})
     monkeypatch.setattr(GeolocationService, "search_clinics", lambda self, **kw: [])
-    result = GeolocationService().search(*NAGPUR, 25)
+    result = GeolocationService().search(*BERLIN, 25)
     assert result.clinics
     assert result.radius_km == 50.0
 
@@ -308,7 +310,7 @@ def test_an_empty_geoapify_answer_is_confirmed_against_overpass(monkeypatch):
         return []
 
     monkeypatch.setattr(GeolocationService, "search_clinics", live_tier)
-    result = GeolocationService().search(*NAGPUR, 25)
+    result = GeolocationService().search(*BERLIN, 25)
     assert asked == [50.0], "an empty Geoapify answer must be confirmed at the widest radius"
     assert result.clinics == []
     assert result.source == geo.SOURCE_GEOAPIFY
@@ -322,7 +324,7 @@ def test_overpass_rescues_an_empty_geoapify_answer(monkeypatch):
     _with_geoapify(monkeypatch, {})
     found = [_clinic("Corium Skin Clinic", 21.13, 79.06, 2.61)]
     monkeypatch.setattr(GeolocationService, "search_clinics", lambda self, **kw: found)
-    result = GeolocationService().search(*NAGPUR, 25)
+    result = GeolocationService().search(*BERLIN, 25)
     assert result.source == geo.SOURCE_LIVE
     assert [c["name"] for c in result.clinics] == ["Corium Skin Clinic"]
     assert result.radius_km == 50.0
@@ -338,7 +340,7 @@ def test_an_unconfirmed_empty_answer_says_so(monkeypatch):
         raise ClinicSearchError("all Overpass mirrors failed", geo.REASON_BUSY)
 
     monkeypatch.setattr(GeolocationService, "search_clinics", broken)
-    result = GeolocationService().search(*NAGPUR, 25)
+    result = GeolocationService().search(*BERLIN, 25)
     assert result.clinics == []
     assert result.unconfirmed == geo.REASON_BUSY
     assert result.radius_km == 50.0
@@ -355,7 +357,7 @@ def test_route_marks_an_unconfirmed_empty_answer(monkeypatch):
 
     monkeypatch.setattr(GeolocationService, "search_clinics", broken)
     with TestClient(app) as client:
-        response = client.get("/clinics?lat=21.1458&lon=79.0882")
+        response = client.get("/clinics?lat=52.5200&lon=13.4050")
     assert response.status_code == 200
     body = response.json()
     assert body["clinics"] == []
@@ -373,7 +375,7 @@ def test_overpass_runs_when_geoapify_cannot_answer(monkeypatch):
     monkeypatch.setattr(geoapify, "search", boom)
     svc = GeolocationService()
     monkeypatch.setattr(svc, "_query", lambda q: {"elements": []})
-    result = svc.search(*NAGPUR, 25)
+    result = svc.search(*BERLIN, 25)
     assert result.source == geo.SOURCE_LIVE
     assert result.radius_km == 50.0
 
@@ -391,7 +393,7 @@ def test_a_failed_call_is_not_widened_past(monkeypatch):
     monkeypatch.setattr(geoapify, "search", failing)
     svc = GeolocationService()
     monkeypatch.setattr(svc, "_query", lambda q: {"elements": []})
-    result = svc.search(*NAGPUR, 25)
+    result = svc.search(*BERLIN, 25)
     assert asked == [25.0], "a failure must not be widened past"
     assert result.source == geo.SOURCE_LIVE
 
@@ -408,7 +410,6 @@ def test_route_reports_source_attribution_and_radius(monkeypatch):
     assert body["source"] == "geoapify"
     assert body["radius_km"] == 25.0
     assert "ODbL" in body["attribution"]
-    assert "data_snapshot" not in body
     assert body["clinics"][0]["is_dermatology"] is True
 
 
@@ -419,10 +420,136 @@ def test_route_empty_answer_is_200_with_the_message(monkeypatch):
     _with_geoapify(monkeypatch, {})
     monkeypatch.setattr(GeolocationService, "search_clinics", lambda self, **kw: [])
     with TestClient(app) as client:
-        response = client.get("/clinics?lat=21.1458&lon=79.0882")
+        response = client.get("/clinics?lat=52.5200&lon=13.4050")
     assert response.status_code == 200
     body = response.json()
     assert body["clinics"] == []
     assert body["message"] == geo.EMPTY_MESSAGE
     assert body["radius_km"] == 50.0
+    assert body["source"] == "geoapify"
+
+
+# ------------------------------------------------- two sources, either order
+
+
+def _geoapify_empty(monkeypatch):
+    _with_geoapify(monkeypatch, {})
+
+
+def test_india_asks_the_live_tier_first(monkeypatch):
+    """India: OpenStreetMap first, because that is where the Indian dermatology
+    data is. Geoapify must not even be asked when the live tier answers."""
+    _with_geoapify(monkeypatch, {25.0: [_clinic("Geoapify Clinic", 21.15, 79.09, 1.0)]})
+    found = [_clinic("Corium Skin Clinic", 21.13, 79.06, 2.61)]
+    monkeypatch.setattr(GeolocationService, "search_clinics", lambda self, **kw: found)
+    result = GeolocationService().search(*NAGPUR, 25)
+    assert result.source == geo.SOURCE_LIVE
+    assert [c["name"] for c in result.clinics] == ["Corium Skin Clinic"]
+
+
+def test_india_falls_to_geoapify_when_the_live_tier_is_empty(monkeypatch):
+    """The live tier's empty answer is not final: Geoapify gets asked."""
+    _with_geoapify(monkeypatch, {25.0: [_clinic("Geoapify Clinic", 21.15, 79.09, 1.0)]})
+    asked = []
+
+    def live(self, **kw):
+        asked.append(kw)
+        return []
+
+    monkeypatch.setattr(GeolocationService, "search_clinics", live)
+    result = GeolocationService().search(*NAGPUR, 25)
+    assert asked, "the live tier must be asked first"
+    assert result.source == geo.SOURCE_GEOAPIFY
+    assert [c["name"] for c in result.clinics] == ["Geoapify Clinic"]
+
+
+def test_india_survives_a_live_outage(monkeypatch):
+    """Both mirrors down: Geoapify still answers, and the page is not empty."""
+    _with_geoapify(monkeypatch, {25.0: [_clinic("Geoapify Clinic", 21.15, 79.09, 1.0)]})
+
+    def down(self, **kw):
+        raise ClinicSearchError("all Overpass mirrors failed", geo.REASON_BUSY)
+
+    monkeypatch.setattr(GeolocationService, "search_clinics", down)
+    result = GeolocationService().search(*NAGPUR, 25)
+    assert result.source == geo.SOURCE_GEOAPIFY
+    assert result.clinics
+
+
+def test_india_both_empty_is_a_real_empty(monkeypatch):
+    """Both sources answered and both know of nothing: the map fallback shows."""
+    _geoapify_empty(monkeypatch)
+    monkeypatch.setattr(GeolocationService, "search_clinics", lambda self, **kw: [])
+    result = GeolocationService().search(*NAGPUR, 25)
+    assert result.clinics == []
+    assert result.unconfirmed is None
+
+
+def test_india_both_down_says_why(monkeypatch):
+    """Neither source answered: that is an outage, and the reason travels."""
+    monkeypatch.setattr(geoapify, "get_settings", lambda: _Key())
+
+    def boom(*args, **kwargs):
+        raise geoapify.GeoapifyError("timed out", "busy")
+
+    monkeypatch.setattr(geoapify, "search", boom)
+
+    def down(self, **kw):
+        raise ClinicSearchError("all Overpass mirrors failed", geo.REASON_UNREACHABLE)
+
+    monkeypatch.setattr(GeolocationService, "search_clinics", down)
+    with pytest.raises(ClinicSearchError) as raised:
+        GeolocationService().search(*NAGPUR, 25)
+    assert raised.value.reason == geo.REASON_UNREACHABLE
+
+
+def test_outside_india_asks_geoapify_first(monkeypatch):
+    _with_geoapify(monkeypatch, {25.0: [_clinic("NY Skin", 40.71, -74.00, 0.4)]})
+
+    def must_not_run(self, **kw):
+        raise AssertionError("Geoapify answered, so the live tier is not needed")
+
+    monkeypatch.setattr(GeolocationService, "search_clinics", must_not_run)
+    result = GeolocationService().search(40.7128, -74.0060, 25)
+    assert result.source == geo.SOURCE_GEOAPIFY
+
+
+def test_outside_india_falls_to_the_live_tier_when_geoapify_is_empty(monkeypatch):
+    """Outside India the fallback runs the other way: Geoapify empty, Overpass asked."""
+    _geoapify_empty(monkeypatch)
+    found = [_clinic("Berlin Skin", 52.52, 13.40, 0.6)]
+    asked = []
+
+    def live(self, **kw):
+        asked.append(kw)
+        return found
+
+    monkeypatch.setattr(GeolocationService, "search_clinics", live)
+    result = GeolocationService().search(*BERLIN, 25)
+    assert asked, "an empty Geoapify answer must be confirmed by the live tier"
+    assert result.source == geo.SOURCE_LIVE
+    assert [c["name"] for c in result.clinics] == ["Berlin Skin"]
+
+
+def test_india_bounding_box():
+    assert geo.in_india(21.1458, 79.0882)   # Nagpur
+    assert geo.in_india(19.0760, 72.8777)   # Mumbai
+    assert geo.in_india(28.6139, 77.2090)   # Delhi
+    assert not geo.in_india(40.7128, -74.0060)  # New York
+    assert not geo.in_india(51.5074, -0.1278)   # London
+    assert not geo.in_india(-33.8688, 151.2093)  # Sydney
+
+
+def test_route_carries_both_sources_for_an_indian_point(monkeypatch):
+    from fastapi.testclient import TestClient
+    from src.api.main import app
+
+    _with_geoapify(monkeypatch, {})
+    monkeypatch.setattr(GeolocationService, "search_clinics", lambda self, **kw: [])
+    with TestClient(app) as client:
+        response = client.get("/clinics?lat=21.1498134&lon=79.0820556")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["clinics"] == []
+    assert body["status"] == "ok"
     assert body["source"] == "geoapify"

@@ -237,8 +237,14 @@ def search(lat: float, lon: float, radius_km: float, limit: int = 12) -> List[Di
                 # is not a dermatologist ("Manji Dental & Healthcare Centre"
                 # was the top Lahore result). Name wins over a stray tag.
                 continue
-            if kind == "fill" and not _fill_relevant(clinic["name"]):
-                continue
+            if kind == "fill":
+                if not _fill_relevant(clinic["name"]):
+                    continue
+                if re.search(r"skin|derma|cutaneous", clinic["name"], re.I):
+                    # Same ranking tier as the name pass, whichever pass
+                    # found it first ("S and S Skincare" sorted last at
+                    # 2.6 km behind clinics 11-16 km away).
+                    clinic["category"] = "Skin clinic"
             if kind == "name":
                 if not re.search(r"skin|derma|cutaneous", clinic["name"], re.I):
                     continue

@@ -199,3 +199,19 @@ def test_geocode_label_keeps_the_typed_area(monkeypatch):
     result = geocoding.geocode("DHA Karachi")
     assert result["label"] == "Defence Housing Authority, Karachi, Pakistan"
     assert result["lat"] == 24.7794138
+
+
+def test_geocode_label_is_not_an_amenity_inside_the_area(monkeypatch):
+    # Live: "DHA Karachi" matched a nursery inside DHA Phase 8 and the label
+    # became the business name. The neighbourhood field names the area.
+    _with_geoapify_key(monkeypatch)
+    _patch(monkeypatch, {"features": [{"properties": {
+        "lat": 24.7794138, "lon": 67.086426,
+        "name": "Pattoki Nursery Karachi DHA Phase 8",
+        "suburb": "DHA Phase 8", "city": "Karachi Division",
+        "country": "Pakistan", "country_code": "pk", "result_type": "amenity",
+        "formatted": "Pattoki Nursery Karachi DHA Phase 8, Karachi Division, Pakistan",
+        "rank": {"popularity": 6.0, "importance": 0.6},
+    }}]})
+    result = geocoding.geocode("DHA Karachi")
+    assert result["label"] == "DHA Phase 8, Karachi Division, Pakistan"

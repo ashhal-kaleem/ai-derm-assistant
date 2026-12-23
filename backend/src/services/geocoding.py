@@ -129,7 +129,15 @@ def _geocode_geoapify(text: str, api_key: str) -> Optional[dict]:
         # not collapse to the city, or the visitor cannot tell whether the
         # search centred on their area at all.
         formatted_parts = [part.strip() for part in (props.get("formatted") or "").split(",") if part.strip()]
-        area = props.get("name") or props.get("address_line1") or (formatted_parts[0] if formatted_parts else "")
+        # An amenity/building hit inside the area ("Pattoki Nursery Karachi
+        # DHA Phase 8") must not become the label: the neighbourhood fields
+        # name the area, the business name does not.
+        area = (
+            props.get("suburb") or props.get("district") or props.get("neighbourhood")
+            or (props.get("name") if props.get("result_type") not in ("amenity", "building") else None)
+            or props.get("county")
+            or (formatted_parts[0] if formatted_parts else "")
+        )
         label_parts = []
         for part in (area, props.get("city"), props.get("country") or (formatted_parts[-1] if len(formatted_parts) > 1 else "")):
             if part and part.lower() not in {existing.lower() for existing in label_parts}:

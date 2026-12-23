@@ -89,9 +89,15 @@ def _fetch_json(request: urllib.request.Request):
 
 
 def _geocode_geoapify(text: str, api_key: str) -> Optional[dict]:
-    params = urllib.parse.urlencode(
-        {"text": text, "limit": 10, "lang": "en", "apiKey": api_key}
-    )
+    # An explicit country ("Delhi, India") is sent as a bias with the bare
+    # place name: left in the text, Geoapify parses it oddly and the Indian
+    # Delhi drops out of the candidate list entirely.
+    hint = _country_hint(text)
+    query = {"text": text.split(",", 1)[0].strip() if hint else text,
+             "limit": 10, "lang": "en", "apiKey": api_key}
+    if hint:
+        query["bias"] = f"countrycode:{hint}"
+    params = urllib.parse.urlencode(query)
     request = urllib.request.Request(
         GEOAPIFY_GEOCODE_URL + "?" + params,
         headers={"User-Agent": USER_AGENT, "Accept": "application/json"},

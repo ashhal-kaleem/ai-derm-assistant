@@ -176,9 +176,11 @@ def test_geocode_ambiguous_name_picks_the_major_city(monkeypatch):
 def test_geocode_explicit_country_filters_candidates(monkeypatch):
     # Live bug: even "Delhi, India" resolved to Delhi, Louisiana.
     _with_geoapify_key(monkeypatch)
-    _patch(monkeypatch, {"features": [
+    seen = _patch(monkeypatch, {"features": [
         _feature("Delhi", 32.4576421, -91.4931736, "United States", "us", 2.4),
         _feature("Delhi", 28.6139, 77.2090, "India", "in", 8.9),
     ]})
     result = geocoding.geocode("Delhi, India")
     assert result == {"lat": 28.6139, "lon": 77.2090, "label": "Delhi, India"}
+    assert "bias=countrycode%3Ain" in seen["url"]
+    assert "text=Delhi&" in seen["url"]

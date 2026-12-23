@@ -1,7 +1,8 @@
-// TechText: the heading drawn as a dashed outline, with a lens that follows the
-// pointer and fills the glyphs inside it, specks drifting off the selection box,
-// a sweep when nobody is pointing, spring-damped dragging, and a measurement
-// frame around whatever is focused.
+// TechText: the heading drawn as solid type, with a lens that follows the
+// pointer over the first line and outlines the glyph under it, specks drifting
+// off the selection box, spring-damped dragging, and a measurement frame around
+// whatever is focused. At rest it is a plain, fully legible heading: the lens
+// and the frame exist only while a pointer is over it, on devices that have one.
 //
 // This is a port of the ReactBits TechText component the old React app used
 // (frontend/src/components/ui/TechText.jsx at d4171ac^), rewritten as plain
@@ -40,7 +41,6 @@ const DEFAULTS = {
   selection: true,
   labels: true,
   draggable: true,
-  sweep: true,
   speed: 1,
 };
 
@@ -98,6 +98,10 @@ export function createTechText(container, options = {}) {
   const reducedMotion =
     typeof window.matchMedia === "function" &&
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // The lens is a pointer effect. On a device with no hover there is nothing to
+  // follow, and running it would only cover letters, so it never starts there.
+  const canHover =
+    typeof window.matchMedia !== "function" || !window.matchMedia("(hover: none)").matches;
 
   let width = 1;
   let height = 1;
@@ -215,7 +219,10 @@ export function createTechText(container, options = {}) {
     });
     let cursor = (height - blockHeight) / 2;
 
-    const next = { size, top: Infinity, bottom: -Infinity, left: Infinity, right: -Infinity };
+    const next = {
+      size, top: Infinity, bottom: -Infinity, left: Infinity, right: -Infinity,
+      firstLine: null, lines: [], band: null,
+    };
     const placed = [];
     lines.forEach((line, lineIndex) => {
       const m = metrics[lineIndex];
@@ -227,9 +234,24 @@ export function createTechText(container, options = {}) {
       next.bottom = Math.max(next.bottom, baseline + m.actualBoundingBoxDescent);
       next.left = Math.min(next.left, x - m.actualBoundingBoxLeft);
       next.right = Math.max(next.right, x + m.actualBoundingBoxRight);
+      next.lines.push({
+        top: baseline - m.actualBoundingBoxAscent,
+        bottom: baseline + m.actualBoundingBoxDescent,
+      });
+      if (lineIndex === 0) {
+        // The lens lives on the first line only: it measures the headline, and
+        // the second line stays clean so the heading is always readable.
+        next.firstLine = next.lines[0];
+      }
       placed.push({ line, x, baseline });
       cursor += inkHeight + size * 0.18;
     });
+    // Everything the lens draws is clipped to this band. It stops one pixel
+    // above the second line's ink, so the second line never sees the lens.
+    next.band = {
+      top: Math.max(0, next.lines[0].top - 48),
+      bottom: next.lines.length > 1 ? next.lines[1].top - 1 : next.lines[0].bottom + 48,
+    };
     word = next;
 
     const previous = glyphs;
@@ -270,10 +292,12 @@ export function createTechText(container, options = {}) {
   }
 
   function glyphAt(x, y) {
-    if (!word || y < word.top - 24 || y > word.bottom + 24) return -1;
+    const line = word && word.firstLine;
+    if (!line || y < line.top - 24 || y > line.bottom + 24) return -1;
     let best = -1;
     let bestDistance = Infinity;
     glyphs.forEach((glyph, i) => {
+      if (glyph.line !== 0) return;
       const x1 = glyph.box.x1 + glyph.offset.x;
       const x2 = glyph.box.x2 + glyph.offset.x;
       const d = x < x1 ? x1 - x : x > x2 ? x - x2 : 0;
@@ -488,16 +512,14 @@ export function createTechText(container, options = {}) {
     last = now;
     const view = ensureLayout(s);
 
-    const sweeping = s.sweep && !pointer.inside && dragging < 0;
-    if (sweeping) clock += dt * s.speed;
     pulse += dt;
     let targetX = pointer.x;
     let targetY = pointer.y;
-    if (sweeping) {
-      targetX = view.left + (view.right - view.left) * (0.5 - 0.5 * Math.cos(clock * 0.45));
-      targetY = view.top + (view.bottom - view.top) * (0.45 + 0.1 * Math.sin(clock * 0.8));
+    if (view.firstLine) {
+      // Clamped to the first line: the lens never reaches the second line.
+      targetY = Math.min(Math.max(targetY, view.firstLine.top), view.firstLine.bottom);
     }
-    const active = pointer.inside || sweeping || dragging >= 0;
+    const active = pointer.inside || dragging >= 0;
     if (active && !placed) {
       lens.x = targetX;
       lens.y = targetY;
@@ -594,18 +616,21 @@ export function createTechText(container, options = {}) {
       }
       ctx.globalAlpha = 1;
     }
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.beginPath();
+    ctx.rect(0, Math.round(view.band.top * dpr), canvas.width, Math.round((view.band.bottom - view.band.top) * dpr));
+    ctx.clip();
     if (presence > 0.001) drawReveal(s);
     drawFrame(s);
+    ctx.restore();
 
-    const settling =
-      moving ||
-      Math.abs(presence - (s.reveal === "area" && active && dragging < 0 ? 1 : 0)) > 0.002 ||
-      (frame.alpha > 0.01 && frame.alpha < 0.99);
-    if ((active || settling) && visible && alive) raf = requestAnimationFrame(tick);
+    if (pointer.inside && visible && alive) raf = requestAnimationFrame(tick);
+    else raf = 0;
   }
 
   function wake() {
-    if (reducedMotion || raf || !visible || !alive) return;
+    if (reducedMotion || !canHover || raf || !visible || !alive) return;
     last = performance.now();
     raf = requestAnimationFrame(tick);
   }
@@ -621,7 +646,7 @@ export function createTechText(container, options = {}) {
     // First paint: a complete frame straight away, then animate over it. The
     // heading is never an empty box on a slow connection.
     drawStatic();
-    if (!reducedMotion) wake();
+    if (!reducedMotion && canHover && pointer.inside) wake();
   }
 
   const canDrag = (s) =>
@@ -637,10 +662,30 @@ export function createTechText(container, options = {}) {
     pointer.inside = true;
     wake();
   };
+  // Back to rest: no lens, no measurement frame over the letters, nothing left
+  // running. This is the state the heading sits in when nobody is pointing at it.
+  function restoreRest() {
+    pointer.inside = false;
+    dragging = -1;
+    cancelAnimationFrame(raf);
+    raf = 0;
+    presence = 0;
+    frame.alpha = 0;
+    frame.index = -1;
+    glyphs.forEach((glyph) => {
+      glyph.outline = 0;
+      glyph.offset.x = 0;
+      glyph.offset.y = 0;
+      glyph.velocity.x = 0;
+      glyph.velocity.y = 0;
+    });
+    container.style.cursor = "";
+    drawStatic();
+  }
+
   const onLeave = () => {
     if (dragging >= 0) return;
-    pointer.inside = false;
-    wake();
+    restoreRest();
   };
   const onDown = (e) => {
     locate(e);
@@ -670,12 +715,15 @@ export function createTechText(container, options = {}) {
     wake();
   };
 
-  container.addEventListener("pointermove", onMove, { passive: true });
-  container.addEventListener("pointerenter", onMove, { passive: true });
-  container.addEventListener("pointerdown", onDown, { passive: true });
-  container.addEventListener("pointerup", onUp, { passive: true });
-  container.addEventListener("pointercancel", onUp, { passive: true });
-  container.addEventListener("pointerleave", onLeave, { passive: true });
+  const interactive = canHover && !reducedMotion;
+  if (interactive) {
+    container.addEventListener("pointermove", onMove, { passive: true });
+    container.addEventListener("pointerenter", onMove, { passive: true });
+    container.addEventListener("pointerdown", onDown, { passive: true });
+    container.addEventListener("pointerup", onUp, { passive: true });
+    container.addEventListener("pointercancel", onUp, { passive: true });
+    container.addEventListener("pointerleave", onLeave, { passive: true });
+  }
 
   const resizeObserver = new ResizeObserver(resize);
   resizeObserver.observe(container);
@@ -698,12 +746,14 @@ export function createTechText(container, options = {}) {
     raf = 0;
     resizeObserver.disconnect();
     if (intersectionObserver) intersectionObserver.disconnect();
-    container.removeEventListener("pointermove", onMove);
-    container.removeEventListener("pointerenter", onMove);
-    container.removeEventListener("pointerdown", onDown);
-    container.removeEventListener("pointerup", onUp);
-    container.removeEventListener("pointercancel", onUp);
-    container.removeEventListener("pointerleave", onLeave);
+    if (interactive) {
+      container.removeEventListener("pointermove", onMove);
+      container.removeEventListener("pointerenter", onMove);
+      container.removeEventListener("pointerdown", onDown);
+      container.removeEventListener("pointerup", onUp);
+      container.removeEventListener("pointercancel", onUp);
+      container.removeEventListener("pointerleave", onLeave);
+    }
     if (canvas.parentNode === container) container.removeChild(canvas);
   };
 }

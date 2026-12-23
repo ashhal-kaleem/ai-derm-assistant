@@ -51,8 +51,6 @@ from src.domain.models import (
 from src.services.geocoding import GeocodeError, geocode
 from src.services.geolocation_service import (
     EMPTY_MESSAGE,
-    REASON_UNREACHABLE,
-    UNCONFIRMED_MESSAGES,
     ClinicSearchError,
     GeolocationService,
 )
@@ -477,10 +475,10 @@ def find_nearby_clinics(
     """
     Nearby dermatologists and skin clinics.
 
-    Two sources everywhere. Inside India the live OpenStreetMap tier goes first,
-    outside it Geoapify goes first. Whichever answers first with something wins;
-    an empty answer is never final until the other source has been asked too.
-    503 means both sources failed.
+    One live source: the OpenStreetMap Overpass tier, with a bundled dated India
+    snapshot behind it inside India. 503 means the live tier failed and nothing
+    else could answer; an empty list means the source answered and knows of
+    nothing in the radius.
     """
     try:
         # Rounded to ~100 m: nearby visitors share one CDN cache entry,
@@ -498,23 +496,10 @@ def find_nearby_clinics(
             reason=exc.reason,
         )
         return JSONResponse(status_code=503, content=body.model_dump())
-    if result.unconfirmed:
-        # Geoapify answered empty and the live tier could not confirm it. Saying
-        # "nothing here" would be a guess dressed as a fact, so the body says the
-        # list is unconfirmed and carries the reason.
-        return ClinicSearchResponse(
-            clinics=[],
-            status="unconfirmed",
-            message=UNCONFIRMED_MESSAGES.get(result.unconfirmed, UNCONFIRMED_MESSAGES[REASON_UNREACHABLE]),
-            source=result.source,
-            attribution=result.attribution,
-            radius_km=result.radius_km or radius_km,
-            reason=result.unconfirmed,
-        )
     if result.clinics:
         # A good list for an area stays good for hours; caching it at the
         # edge means the next visitor there does not wait on busy public
-        # map instances at all. Empty/unconfirmed answers are never cached.
+        # map instances at all. Empty answers are never cached.
         response.headers["Cache-Control"] = "public, s-maxage=21600, stale-while-revalidate=86400"
     return ClinicSearchResponse(
         clinics=[ClinicItem(**c) for c in result.clinics],

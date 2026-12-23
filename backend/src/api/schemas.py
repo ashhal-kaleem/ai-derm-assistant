@@ -142,9 +142,8 @@ class ClinicSearchResponse(BaseModel):
     clinics: List[ClinicItem]
     status: str = "ok"
     message: Optional[str] = None
-    # Which source answered: "overpass" (live OpenStreetMap), "geoapify", or
-    # "snapshot" (the bundled dated India copy, used only when both live
-    # sources could not give a list).
+    # Which source answered: "overpass" (live OpenStreetMap) or "snapshot"
+    # (the bundled dated India copy, used only when the live tier gave no list).
     source: Optional[str] = None
     # The snapshot's date when source is "snapshot", so the page can say the
     # data is a dated copy and not live.

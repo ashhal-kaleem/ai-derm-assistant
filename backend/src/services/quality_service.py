@@ -17,6 +17,14 @@ class ImageQuality:
     skin_fraction: float = 1.0
 
 
+# Below this fraction of skin-coloured pixels the photo is not a close-up of
+# skin at all: a document, a slide, a screenshot or a landscape. Measured on
+# real lesion photographs, fair and dark skin alike, the fraction is 0.43-1.00;
+# a histology slide scores 0.03. 0.10 rejects the non-skin case with room to
+# spare without touching a real photograph.
+MIN_SKIN_FRACTION = 0.10
+
+
 def _rgb_to_ycrcb_cr_cb(rgb: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     """Convert uint8 RGB to OpenCV-compatible (Cr, Cb) planes (BT.601)."""
     f = rgb.astype(np.float32)
@@ -120,6 +128,17 @@ def assess_image_quality(image: Image.Image) -> ImageQuality:
             sharpness=sharpness,
             contrast=contrast,
             reason="image has insufficient visual contrast",
+            skin_detected=skin_detected,
+            skin_fraction=skin_fraction,
+        )
+
+    # Last, so a blurry or flat photo gets the more useful message first.
+    if skin_fraction < MIN_SKIN_FRACTION:
+        return ImageQuality(
+            acceptable=False,
+            sharpness=sharpness,
+            contrast=contrast,
+            reason="No skin was found in this photo. Fill the frame with the spot and try again.",
             skin_detected=skin_detected,
             skin_fraction=skin_fraction,
         )

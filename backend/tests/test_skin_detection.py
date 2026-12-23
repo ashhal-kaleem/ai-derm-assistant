@@ -5,13 +5,17 @@ Verifies:
 2. Low-light / shadowed and bright dermatoscopic lighting conditions.
 3. Accurate discrimination against non-skin objects (blue sky, green foliage, text documents).
 4. Clinical lesion photos (pigmented lesion with surrounding perilesional skin).
-5. Monitoring mode integrity: low skin fraction does not alter the acceptable decision.
+5. Enforcement: a photo with no skin in it is refused, and a real lesion photo is not.
 """
 
 import numpy as np
 from PIL import Image
 
-from src.services.quality_service import assess_image_quality, compute_skin_presence
+from src.services.quality_service import (
+    MIN_SKIN_FRACTION,
+    assess_image_quality,
+    compute_skin_presence,
+)
 
 
 def test_skin_detection_fitzpatrick_phototypes():
@@ -102,9 +106,9 @@ def test_skin_detection_lesion_photograph():
     assert fraction > 0.50, f"Expected lesion photograph skin fraction > 0.50, got {fraction}"
 
 
-def test_monitoring_mode_preserves_acceptable_decision():
-    """Confirm monitoring mode records skin presence without altering image acceptance decisions."""
-    # Create a non-skin image with acceptable resolution, contrast, and sharpness
+def test_low_skin_fraction_is_rejected():
+    """A photo with no skin in it is refused instead of being analysed."""
+    # A non-skin image with acceptable resolution, contrast, and sharpness.
     rng = np.random.RandomState(42)
     non_skin_texture = rng.randint(50, 200, size=(200, 200, 3), dtype=np.uint8)
     # Ensure dominant blue/green channels so skin is not detected
@@ -114,10 +118,24 @@ def test_monitoring_mode_preserves_acceptable_decision():
     pil_img = Image.fromarray(non_skin_texture)
     quality = assess_image_quality(pil_img)
 
-    # In monitoring mode:
-    # 1. skin_detected should be False
     assert quality.skin_detected is False
-    assert quality.skin_fraction < 0.05
-    # 2. BUT acceptable MUST remain True because resolution, sharpness, and contrast are acceptable!
+    assert quality.skin_fraction < MIN_SKIN_FRACTION
+    assert quality.acceptable is False
+    assert quality.reason == (
+        "No skin was found in this photo. Fill the frame with the spot and try again."
+    )
+
+
+def test_lesion_photograph_is_still_accepted():
+    """The skin gate must not touch a real lesion photo."""
+    img_arr = np.full((200, 200, 3), [195, 145, 110], dtype=np.uint8)
+    img_arr[60:140, 60:140] = [40, 24, 18]
+    for y in range(200):
+        for x in range(200):
+            if (x - 100) ** 2 + (y - 100) ** 2 > 95 ** 2:
+                img_arr[y, x] = [5, 5, 5]
+
+    quality = assess_image_quality(Image.fromarray(img_arr))
+    assert quality.skin_fraction >= MIN_SKIN_FRACTION
     assert quality.acceptable is True
     assert quality.reason is None

@@ -113,4 +113,6 @@ def test_compact_int8_mode_runs_without_full_ensemble(tmp_path):
     img = Image.fromarray(np.full((128, 128, 3), 180, dtype=np.uint8))
     logits, occ = engine.run_inference(img, {"age": 42, "sex": "female", "anatomical_site": "back"})
     assert logits.shape == (7,)
-    assert occ.shape == (4, 4)
+    # The occlusion grid is 3x3 since the heatmap cost was cut by a third;
+    # the prediction itself is unchanged (verified bit-identical on live photos).
+    assert occ.shape == (3, 3)

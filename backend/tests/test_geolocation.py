@@ -288,18 +288,6 @@ def test_geoapify_answers_first(monkeypatch):
     assert result.radius_km == 25.0
 
 
-def test_overpass_is_the_last_resort(monkeypatch):
-    _with_geoapify(monkeypatch, {})
-    svc = GeolocationService()
-    monkeypatch.setattr(svc, "_query", lambda q: {"elements": [
-        {"type": "node", "lat": 51.5074, "lon": -0.1278,
-         "tags": {"healthcare": "doctor", "healthcare:speciality": "dermatology", "name": "Fallback Derm"}},
-    ]})
-    result = svc.search(*LONDON, 25)
-    assert result.source == geo.SOURCE_LIVE
-    assert [c["name"] for c in result.clinics] == ["Fallback Derm"]
-
-
 def test_an_empty_radius_is_widened_to_50(monkeypatch):
     _with_geoapify(monkeypatch, {50.0: [_clinic("Far Skin Clinic", 21.2, 79.2, 40.0)]})
     monkeypatch.setattr(GeolocationService, "search_clinics", lambda self, **kw: [])
@@ -308,11 +296,32 @@ def test_an_empty_radius_is_widened_to_50(monkeypatch):
     assert result.radius_km == 50.0
 
 
-def test_genuinely_empty_reports_the_widest_radius(monkeypatch):
+def test_an_empty_geoapify_answer_is_a_real_answer(monkeypatch):
+    """The source answered and knows of nothing here: that is not a service
+    failure, and Overpass is not consulted to confirm it."""
     _with_geoapify(monkeypatch, {})
-    monkeypatch.setattr(GeolocationService, "search_clinics", lambda self, **kw: [])
+
+    def overpass_must_not_run(*args, **kwargs):
+        raise AssertionError("Overpass should not run when Geoapify answered")
+
+    monkeypatch.setattr(GeolocationService, "search_clinics", overpass_must_not_run)
     result = GeolocationService().search(*NAGPUR, 25)
     assert result.clinics == []
+    assert result.source == geo.SOURCE_GEOAPIFY
+    assert result.radius_km == 50.0
+
+
+def test_overpass_runs_when_geoapify_cannot_answer(monkeypatch):
+    monkeypatch.setattr(geoapify, "get_settings", lambda: _Key())
+
+    def boom(*args, **kwargs):
+        raise geoapify.GeoapifyError("HTTP 429 from Geoapify")
+
+    monkeypatch.setattr(geoapify, "search", boom)
+    svc = GeolocationService()
+    monkeypatch.setattr(svc, "_query", lambda q: {"elements": []})
+    result = svc.search(*NAGPUR, 25)
+    assert result.source == geo.SOURCE_LIVE
     assert result.radius_km == 50.0
 
 
@@ -345,3 +354,4 @@ def test_route_empty_answer_is_200_with_the_message(monkeypatch):
     assert body["clinics"] == []
     assert body["message"] == geo.EMPTY_MESSAGE
     assert body["radius_km"] == 50.0
+    assert body["source"] == "geoapify"

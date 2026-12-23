@@ -166,7 +166,11 @@ last resort. There is no bundled dataset in the repository.
 | Key | `GEOAPIFY_API_KEY`, production only. Free plan: 3,000 credits a day, one credit per 20 places returned |
 | Licence | Data is OSM-derived: © OpenStreetMap contributors, ODbL 1.0, printed with every result |
 | Attribution | The page prints the OSM attribution and a follow link to Geoapify, which its free plan requires |
-| Last resort | OpenStreetMap Overpass, best effort, with the busy/broken distinction in `backend/src/services/geolocation_service.py` |
+| Last resort | OpenStreetMap Overpass, used only when Geoapify cannot answer at all (unset key, HTTP error, quota), with the busy/broken distinction in `backend/src/services/geolocation_service.py` |
+
+An empty Geoapify answer is a real answer: the source answered and knows of
+nothing within 50 km, so the page says so and no slow public query is spent
+confirming it. Overpass runs only when Geoapify could not answer.
 
 A place is badged a dermatologist only when Geoapify's own category says
 dermatology. The fill tier, for slots the dermatologists leave, keeps only names

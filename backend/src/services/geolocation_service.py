@@ -321,15 +321,15 @@ class GeolocationService:
 
     # ------------------------------------------------------------------ public
 
-    def _geoapify(self, lat: float, lon: float, radius: float) -> List[Dict[str, Any]]:
-        """Geoapify's answer at one radius, or an empty list if it cannot answer."""
+    def _geoapify(self, lat: float, lon: float, radius: float) -> Tuple[List[Dict[str, Any]], bool]:
+        """Geoapify's answer at one radius, and whether it managed to answer at all."""
         if not geoapify_provider.is_configured():
-            return []
+            return [], False
         try:
-            return geoapify_provider.search(lat, lon, radius, MAX_RESULTS)
+            return geoapify_provider.search(lat, lon, radius, MAX_RESULTS), True
         except geoapify_provider.GeoapifyError as exc:
-            logger.warning("Geoapify unavailable (%s); falling back to Overpass", exc)
-            return []
+            logger.warning("Geoapify unavailable (%s)", exc)
+            return [], False
 
     def search(self, lat: float, lon: float, radius_km: float = 25.0) -> ClinicSearchResult:
         """Geoapify across the widening ladder, then one Overpass attempt.
@@ -340,8 +340,10 @@ class GeolocationService:
         """
         requested = min(max(1.0, float(radius_km)), 50.0)
         radii = [requested] + [step for step in WIDEN_STEPS if step > requested]
+        answered = False
         for radius in radii:
-            clinics = self._geoapify(lat, lon, radius)
+            clinics, ok = self._geoapify(lat, lon, radius)
+            answered = answered or ok
             if clinics:
                 return ClinicSearchResult(
                     clinics=clinics,
@@ -351,6 +353,17 @@ class GeolocationService:
                 )
 
         widest = radii[-1]
+        if answered:
+            # The source answered and knows of nothing here. That is a real
+            # answer, not a service failure, and it is not worth a slow query to
+            # the public mirrors to confirm it.
+            return ClinicSearchResult(
+                clinics=[],
+                source=SOURCE_GEOAPIFY,
+                attribution=geoapify_provider.ATTRIBUTION,
+                radius_km=widest,
+            )
+
         return ClinicSearchResult(
             clinics=self.search_clinics(lat=lat, lon=lon, radius_km=widest),
             source=SOURCE_LIVE,

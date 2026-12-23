@@ -491,11 +491,11 @@ class GeolocationService:
         snapshot only adds what is missing, matched by name and coordinates, and
         the added rows say where they came from.
         """
-        if len(clinics) >= SNAPSHOT_FILL_BELOW or not clinic_dataset.covers(lat, lon):
+        dataset = clinic_dataset.for_point(lat, lon)
+        if len(clinics) >= SNAPSHOT_FILL_BELOW or dataset is None:
             return ClinicSearchResult(
                 clinics=clinics, source=source, attribution=attribution, radius_km=radius_km
             )
-        dataset = clinic_dataset.get_dataset()
         bundled = dataset.search(lat, lon, radius, MAX_RESULTS)
         if not bundled:
             return ClinicSearchResult(
@@ -604,8 +604,8 @@ class GeolocationService:
             )
         # The snapshot is the cache behind the live tier: a dated copy, so it only
         # speaks inside its coverage and only when the live tier gave no list.
-        if clinic_dataset.covers(lat, lon):
-            dataset = clinic_dataset.get_dataset()
+        dataset = clinic_dataset.for_point(lat, lon)
+        if dataset is not None:
             for radius in radii:
                 bundled = self._dedup(dataset.search(lat, lon, radius, MAX_RESULTS))
                 if bundled:

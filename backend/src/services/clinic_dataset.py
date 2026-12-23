@@ -1,15 +1,16 @@
-"""Bundled skin-clinic snapshot, searched in-process.
+"""Bundled skin-clinic snapshots, one per country, searched in-process.
 
 The live Overpass API is free and public, which means it is also rate limited,
 often at capacity, and occasionally answering with an HTML error page instead of
-data. For a country we can bundle, that is a needless dependency: the India
-snapshot below answers in microseconds, cannot be down during a demo, and needs
-no key.
+data. For a country we can bundle, that is a needless dependency: a snapshot
+answers in microseconds, cannot be down during a demo, and needs no key.
 
-The data is a snapshot, not a live feed. That is said on the page next to the
-attribution, and the snapshot date travels in the response.
+Each bundle is a snapshot, not a live feed. That is said on the page next to the
+attribution, and the snapshot date travels in the response. Which countries ship
+is the COUNTRIES table below; adding one is a bundle plus a row.
 
-Source:  https://data.humdata.org/dataset/hotosm_ind_health_facilities
+Sources: https://data.humdata.org/dataset/hotosm_ind_health_facilities
+         https://data.humdata.org/dataset/hotosm_pak_health_facilities
 Licence: Open Database License (ODbL-1.0), (c) OpenStreetMap contributors
 """
 
@@ -24,20 +25,28 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 logger = logging.getLogger("dermassist.clinic_dataset")
 
-DATA_PATH = Path(__file__).resolve().parents[2] / "data" / "india_health_facilities.json.gz"
+DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 
-# Coarse bounds, used only as a fast reject before the real border test.
-INDIA_BOUNDS = {
-    "lat_min": 6.5,
-    "lat_max": 37.5,
-    "lon_min": 68.0,
-    "lon_max": 97.5,
+# Which countries ship as a bundled snapshot. `bounds` is a coarse box used only
+# as a fast reject before the real border test; the outline inside each bundle
+# decides the actual border.
+COUNTRIES: Dict[str, Dict[str, Any]] = {
+    "in": {
+        "name": "India",
+        "file": "india_health_facilities.json.gz",
+        "bounds": {"lat_min": 6.5, "lat_max": 37.5, "lon_min": 68.0, "lon_max": 97.5},
+    },
+    "pk": {
+        "name": "Pakistan",
+        "file": "pakistan_health_facilities.json.gz",
+        "bounds": {"lat_min": 23.5, "lat_max": 37.2, "lon_min": 60.5, "lon_max": 77.9},
+    },
 }
 
 KM_PER_DEGREE_LAT = 111.0
 
 _lock = threading.Lock()
-_dataset: Optional["ClinicDataset"] = None
+_datasets: Dict[str, "ClinicDataset"] = {}
 
 
 def calculate_distance_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -68,22 +77,37 @@ def _in_ring(lon: float, lat: float, ring: Sequence[Sequence[float]]) -> bool:
     return inside
 
 
-def covers(lat: float, lon: float) -> bool:
-    """True when the bundled snapshot can answer for this point.
+def _in_bounds(lat: float, lon: float, bounds: Dict[str, float]) -> bool:
+    return bounds["lat_min"] <= lat <= bounds["lat_max"] and bounds["lon_min"] <= lon <= bounds["lon_max"]
+
+
+def _covers(country: str, lat: float, lon: float) -> bool:
+    """True when this country's outline contains the point.
 
     Tested against the country outline the export was clipped to, not a
-    rectangle: a rectangle would also claim Lahore, Kathmandu and Dhaka, and
-    those belong to the live tier.
+    rectangle: a rectangle would also claim a neighbour's cities, and those
+    belong to the live tier or to that country's own bundle.
     """
-    if not (
-        INDIA_BOUNDS["lat_min"] <= lat <= INDIA_BOUNDS["lat_max"]
-        and INDIA_BOUNDS["lon_min"] <= lon <= INDIA_BOUNDS["lon_max"]
-    ):
+    bounds = COUNTRIES[country]["bounds"]
+    if not _in_bounds(lat, lon, bounds):
         return False
-    rings = get_dataset().coverage
-    if not rings:
+    dataset = get_dataset(country)
+    if not dataset.coverage:
         return True  # no outline stored: fall back to the coarse bounds
-    return any(_in_ring(lon, lat, ring) for ring in rings)
+    return any(_in_ring(lon, lat, ring) for ring in dataset.coverage)
+
+
+def for_point(lat: float, lon: float) -> Optional["ClinicDataset"]:
+    """The bundled snapshot that covers this point, or None when none does."""
+    for country in COUNTRIES:
+        if _covers(country, lat, lon):
+            return get_dataset(country)
+    return None
+
+
+def covers(lat: float, lon: float) -> bool:
+    """True when some bundled snapshot can answer for this point."""
+    return for_point(lat, lon) is not None
 
 
 class ClinicDataset:
@@ -92,7 +116,8 @@ class ClinicDataset:
     OSM tags or the name really say skin; 1 means the name only says "laser",
     which is often an eye centre, so those rank behind the rest."""
 
-    def __init__(self, payload: Dict[str, Any]) -> None:
+    def __init__(self, payload: Dict[str, Any], country: str = "") -> None:
+        self.country: str = payload.get("country") or country
         self.snapshot: str = payload.get("snapshot", "")
         self.attribution: str = payload.get("attribution", "© OpenStreetMap contributors, ODbL 1.0")
         self.license: str = payload.get("license", "ODbL-1.0")
@@ -164,26 +189,34 @@ class ClinicDataset:
         return clinics
 
 
-def get_dataset() -> ClinicDataset:
-    """Load the snapshot once, on first use."""
-    global _dataset
-    if _dataset is None:
+def get_dataset(country: str) -> ClinicDataset:
+    """Load one country's snapshot once, on first use."""
+    dataset = _datasets.get(country)
+    if dataset is None:
         with _lock:
-            if _dataset is None:
-                if not DATA_PATH.exists():
+            dataset = _datasets.get(country)
+            if dataset is None:
+                config = COUNTRIES[country]
+                path = DATA_DIR / config["file"]
+                if not path.exists():
                     raise FileNotFoundError(
-                        f"Bundled clinic dataset missing at {DATA_PATH}. "
-                        "Run scripts/build_clinic_dataset.py to regenerate it."
+                        f"Bundled clinic dataset missing at {path}. "
+                        "Run scripts/build_clinic_dataset.py --country " + country + " to regenerate it."
                     )
-                with gzip.open(DATA_PATH, "rb") as handle:
+                with gzip.open(path, "rb") as handle:
                     payload = json.loads(handle.read().decode("utf-8"))
-                _dataset = ClinicDataset(payload)
+                dataset = ClinicDataset(payload, country)
+                _datasets[country] = dataset
                 logger.info(
-                    "Clinic dataset loaded: %s dermatology, %s general, snapshot %s",
-                    len(_dataset.dermatology), len(_dataset.general), _dataset.snapshot,
+                    "Clinic dataset loaded (%s): %s dermatology, %s general, snapshot %s",
+                    config["name"], len(dataset.dermatology), len(dataset.general), dataset.snapshot,
                 )
-    return _dataset
+    return dataset
 
 
 def search(lat: float, lon: float, radius_km: float, limit: int) -> List[Dict[str, Any]]:
-    return get_dataset().search(lat, lon, radius_km, limit)
+    """Search the snapshot that covers the point; an uncovered point gets nothing."""
+    dataset = for_point(lat, lon)
+    if dataset is None:
+        return []
+    return dataset.search(lat, lon, radius_km, limit)

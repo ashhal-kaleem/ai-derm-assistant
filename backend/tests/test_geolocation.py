@@ -53,7 +53,8 @@ def test_unavailable_returns_503_with_reason(monkeypatch):
 
     monkeypatch.setattr(GeolocationService, "search_clinics", boom)
     with TestClient(app) as c:
-        r = c.get("/clinics?lat=31.52&lon=74.35")
+        # London: no bundled snapshot covers it, so a failed live tier is an outage.
+        r = c.get("/clinics?lat=51.5074&lon=-0.1278")
     assert r.status_code == 503
     body = r.json()
     assert body["status"] == "unavailable"
@@ -71,7 +72,7 @@ def test_broken_source_gets_its_own_message(monkeypatch):
 
     monkeypatch.setattr(GeolocationService, "search_clinics", boom)
     with TestClient(app) as c:
-        r = c.get("/clinics?lat=31.52&lon=74.35")
+        r = c.get("/clinics?lat=51.5074&lon=-0.1278")
     assert r.status_code == 503
     body = r.json()
     assert body["reason"] == geo.REASON_BROKEN
@@ -357,3 +358,42 @@ def test_the_page_says_which_stage_it_is_at():
     assert "falling back to saved map data" in jsx
 
 
+def test_a_pakistan_point_answers_from_the_pakistan_snapshot(monkeypatch):
+    """Whole-Pakistan bundle: with the live tier down, Lahore answers from the
+    dated Pakistan snapshot, and the response carries that bundle's date."""
+    from src.services import clinic_dataset
+
+    def down(self, **kw):
+        raise ClinicSearchError("all Overpass mirrors failed", geo.REASON_BUSY)
+
+    monkeypatch.setattr(GeolocationService, "search_clinics", down)
+    result = GeolocationService().search(31.5204, 74.3587, 50)
+    assert result.source == geo.SOURCE_SNAPSHOT
+    assert result.snapshot == clinic_dataset.get_dataset("pk").snapshot
+    assert result.clinics, "Lahore must resolve from the Pakistan snapshot"
+    names = [c["name"].lower() for c in result.clinics]
+    assert any("skin" in name or "derma" in name for name in names)
+
+
+def test_a_point_outside_both_snapshots_never_touches_them(monkeypatch):
+    """London is in neither bundle: the live tier's failure stays an outage and
+    the snapshot is never consulted."""
+    from src.services import clinic_dataset
+
+    assert clinic_dataset.for_point(51.5074, -0.1278) is None
+
+    def down(self, **kw):
+        raise ClinicSearchError("all Overpass mirrors failed", geo.REASON_BUSY)
+
+    monkeypatch.setattr(GeolocationService, "search_clinics", down)
+    with pytest.raises(ClinicSearchError):
+        GeolocationService().search(51.5074, -0.1278, 50)
+
+
+def test_the_border_decides_which_bundle_covers_a_point():
+    """Lahore is Pakistan and Amritsar is India: the outline, not a rectangle."""
+    from src.services import clinic_dataset
+
+    assert clinic_dataset.for_point(31.5204, 74.3587).country == "pk"   # Lahore
+    assert clinic_dataset.for_point(31.6340, 74.8723).country == "in"   # Amritsar
+    assert clinic_dataset.for_point(51.5074, -0.1278) is None           # London

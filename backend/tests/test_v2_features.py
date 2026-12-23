@@ -128,10 +128,13 @@ def test_nearby_clinics_endpoint(monkeypatch):
     assert response.status_code == 200
     data = response.json()
     assert "clinics" in data
-    assert len(data["clinics"]) == 1
+    # The live answer comes first; inside a bundled country the Pakistan
+    # snapshot tops a thin answer up to MAX_RESULTS rows.
     assert data["clinics"][0]["name"] == "St. John Skin Clinic"
     assert data["clinics"][0]["distance_km"] == 1.2
     assert "directions_url" in data["clinics"][0]
+    assert len(data["clinics"]) <= 12
+    assert all("name" in row for row in data["clinics"])
 
 
 def test_backup_script_fails_closed_without_credentials(monkeypatch):

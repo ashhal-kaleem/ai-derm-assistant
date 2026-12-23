@@ -4,10 +4,10 @@ import time
 import uuid
 
 from fastapi import FastAPI, status
-from fastapi.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 from starlette.responses import Response, RedirectResponse
 
+from src.api.cors import configure_cors
 from src.api.routes import router
 from src.core.config import APP_VERSION, get_settings
 from src.core.lifespan import lifespan
@@ -38,16 +38,10 @@ app = FastAPI(
 )
 
 # Cross-Origin Resource Sharing (CORS)
-# When wildcard '*' is configured, allow_credentials MUST be False to adhere to W3C security standard
-is_wildcard = "*" in settings.ALLOWED_ORIGINS
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.ALLOWED_ORIGINS,
-    allow_origin_regex=settings.ALLOWED_ORIGIN_REGEX,
-    allow_credentials=not is_wildcard,
-    allow_methods=["GET", "POST", "HEAD", "OPTIONS"],
-    allow_headers=["*"],
-)
+# The allowlist lives in Settings: it reads ALLOWED_ORIGINS from the
+# environment, strips any wildcard, and falls back to the frontend this API
+# serves. See src/api/cors.py.
+configure_cors(app, settings)
 
 
 @app.middleware("http")

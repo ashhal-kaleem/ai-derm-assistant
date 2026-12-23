@@ -1,11 +1,15 @@
+import json
+import logging
 from pathlib import Path
 from functools import lru_cache
-from typing import Any, List, Optional
+from typing import Annotated, Any, List, Optional
 from pydantic import Field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 APP_VERSION = "3.0.0"  # v3 ensemble backend
+
+logger = logging.getLogger(__name__)
 
 # Values shipped in .env.example are placeholders, not credentials. A health
 # check must not report them as configured.
@@ -18,6 +22,27 @@ def is_real_secret(value: Optional[str]) -> bool:
         return False
     v = value.strip().lower()
     return bool(v) and not v.startswith(_PLACEHOLDER_PREFIXES)
+
+
+# The frontend this API is deployed to serve. These are the stable project
+# domains, not per-deployment URLs: a hashed deployment hostname changes on
+# every push and must never be baked in here.
+DEFAULT_ALLOWED_ORIGINS: tuple = (
+    "https://frontend-tan-three-d8gx6zp3k1.vercel.app",
+    "https://frontend-git-main-ashhal-kaleem1.vercel.app",
+    "http://localhost:3000",
+    "http://localhost:5173",
+    "http://127.0.0.1:3000",
+    "http://127.0.0.1:5173",
+)
+
+# The frontend project's branch and deployment aliases. Anchored, with no
+# wildcard that could match another project's or another team's domain.
+DEFAULT_ALLOWED_ORIGIN_REGEX: str = (
+    r"^https://frontend-tan-three-d8gx6zp3k1\.vercel\.app$"
+    r"|^https://frontend-[a-z0-9]+-ashhal-kaleem1\.vercel\.app$"
+    r"|^https://frontend-git-[a-z0-9-]+-ashhal-kaleem1\.vercel\.app$"
+)
 
 
 class Settings(BaseSettings):
@@ -52,14 +77,18 @@ class Settings(BaseSettings):
     SUPABASE_JWT_SECRET: Optional[str] = Field(default=None, repr=False)
     
     # Security, Access Control & Hardening
-    ALLOWED_ORIGINS: List[str] = [
-        "https://ai-derm-assistant.vercel.app",
-        "http://localhost:3000",
-        "http://localhost:5173",
-        "http://127.0.0.1:3000",
-        "http://127.0.0.1:5173",
-    ]
-    ALLOWED_ORIGIN_REGEX: Optional[str] = r"^https://ai-derm-assistant([a-z0-9-]*)\.vercel\.app$"
+    # CORS allowlist. ALLOWED_ORIGINS is a comma-separated list (or a JSON
+    # array) in the environment; the default is the frontend this API serves,
+    # plus the local dev origins. A wildcard is never accepted: it is stripped
+    # in the validator below, so a bad env value cannot open the API to every
+    # site on the internet.
+    # NoDecode keeps pydantic-settings from JSON-parsing the env value before
+    # the validator sees it: without it a comma-separated list raises at
+    # startup and only a JSON array works.
+    ALLOWED_ORIGINS: Annotated[List[str], NoDecode] = list(DEFAULT_ALLOWED_ORIGINS)
+    # Covers the frontend project's own deployments and branch previews without
+    # naming any single hashed deployment URL: those change on every deploy.
+    ALLOWED_ORIGIN_REGEX: Optional[str] = DEFAULT_ALLOWED_ORIGIN_REGEX
     ENABLE_DOCS: bool = False  # Lock OpenAPI/Swagger docs in production unless explicitly enabled
     ADMIN_API_KEY: Optional[str] = Field(default=None, repr=False)  # Secret key for admin routes
     FORCE_HTTPS: bool = True  # Enforce HTTPS redirection in production behind proxies
@@ -79,20 +108,34 @@ class Settings(BaseSettings):
     @field_validator("ALLOWED_ORIGINS", mode="before")
     @classmethod
     def assemble_cors_origins(cls, v: Any) -> List[str]:
-        if isinstance(v, str) and not v.startswith("["):
-            parsed = [i.strip() for i in v.split(",") if i.strip()]
-            return parsed if parsed else [
-                "https://ai-derm-assistant.vercel.app",
-                "http://localhost:3000",
-                "http://localhost:5173",
-            ]
-        elif isinstance(v, list):
-            return v
-        return [
-            "https://ai-derm-assistant.vercel.app",
-            "http://localhost:3000",
-            "http://localhost:5173",
+        """Parse the env value and refuse a wildcard.
+
+        Accepts a comma-separated string or a JSON array. Anything that is not a
+        concrete origin is dropped, and an empty result falls back to the
+        defaults so a typo cannot silently lock the site out.
+        """
+        if isinstance(v, str):
+            text = v.strip()
+            if text.startswith("["):
+                try:
+                    parsed = json.loads(text)
+                except ValueError:
+                    parsed = [p.strip() for p in text.split(",")]
+            else:
+                parsed = [p.strip() for p in text.split(",")]
+        elif isinstance(v, (list, tuple)):
+            parsed = list(v)
+        else:
+            parsed = []
+
+        if any(str(o).strip() == "*" for o in parsed):
+            logger.warning("ALLOWED_ORIGINS contained '*'; it was dropped. A wildcard is never allowed.")
+        cleaned = [
+            str(o).strip().rstrip("/")
+            for o in parsed
+            if str(o).strip() and str(o).strip() != "*"
         ]
+        return cleaned or list(DEFAULT_ALLOWED_ORIGINS)
 
     model_config = SettingsConfigDict(
         env_file=str(Path(__file__).resolve().parents[2] / ".env"),

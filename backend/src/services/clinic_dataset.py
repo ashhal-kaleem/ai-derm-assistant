@@ -9,8 +9,7 @@ Each bundle is a snapshot, not a live feed. That is said on the page next to the
 attribution, and the snapshot date travels in the response. Which countries ship
 is the COUNTRIES table below; adding one is a bundle plus a row.
 
-Sources: https://data.humdata.org/dataset/hotosm_ind_health_facilities
-         https://data.humdata.org/dataset/hotosm_pak_health_facilities
+Source: https://data.humdata.org/dataset/hotosm_pak_health_facilities
 Licence: Open Database License (ODbL-1.0), (c) OpenStreetMap contributors
 """
 
@@ -31,11 +30,6 @@ DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 # as a fast reject before the real border test; the outline inside each bundle
 # decides the actual border.
 COUNTRIES: Dict[str, Dict[str, Any]] = {
-    "in": {
-        "name": "India",
-        "file": "india_health_facilities.json.gz",
-        "bounds": {"lat_min": 6.5, "lat_max": 37.5, "lon_min": 68.0, "lon_max": 97.5},
-    },
     "pk": {
         "name": "Pakistan",
         "file": "pakistan_health_facilities.json.gz",

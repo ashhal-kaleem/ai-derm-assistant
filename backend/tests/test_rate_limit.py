@@ -71,7 +71,7 @@ def test_clinics_endpoint_is_rate_limited():
     class _StubGeo:
         def search(self, lat: float, lon: float, radius_km: float):
             return ClinicSearchResult(
-                clinics=[], source="geoapify", attribution="test"
+                clinics=[], source="overpass", attribution="test"
             )
 
     settings = get_settings()

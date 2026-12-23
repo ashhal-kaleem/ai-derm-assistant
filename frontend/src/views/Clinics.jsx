@@ -231,14 +231,6 @@ export default function Clinics() {
         });
         return;
       }
-      // The map service being busy for a moment should not be the final
-      // answer: one quiet retry after a few seconds, then whatever stands.
-      if (body && body.status === "unconfirmed" && attempt === 0) {
-        setStatus({ text: "The map service is busy — retrying once…", kind: "busy" });
-        await new Promise((resolve) => setTimeout(resolve, 5000));
-        if (seq !== searchSeq.current) return;
-        return search(lat, lon, originNote, 1);
-      }
       const rows = (body && body.clinics) || [];
       setResult({ body, rows, origin: { lat, lon } });
       if (rows.length) {
@@ -267,15 +259,11 @@ export default function Clinics() {
           kind: "",
         });
       } else {
-        // An empty list is only a fact about the area when a second source
-        // agreed. When the confirming source failed, say so instead of
-        // telling the visitor their area has no skin doctors.
+        // An empty list means the map data answered and knows of nothing here;
+        // a source that could not answer comes back as a 503 instead.
         const searched = body && typeof body.radius_km === "number" ? body.radius_km : SEARCH_RADIUS_KM;
-        const unconfirmed = !!(body && body.status === "unconfirmed");
         setStatus({
-          text: unconfirmed
-            ? body.message || "The live map data could not be checked, so this list may be incomplete."
-            : "No skin doctors are listed within " + searched + " km of this spot.",
+          text: "No skin doctors are listed within " + searched + " km of this spot.",
           kind: "err",
         });
       }
@@ -361,7 +349,6 @@ export default function Clinics() {
   const rows = result ? result.rows : [];
   const body = result ? result.body : null;
   const searchedKm = body && typeof body.radius_km === "number" ? body.radius_km : SEARCH_RADIUS_KM;
-  const unconfirmed = !!(body && body.status === "unconfirmed");
 
   return (
     <>
@@ -463,15 +450,11 @@ export default function Clinics() {
           )}
           {!loading && result && rows.length === 0 && (
             <div className="clinic-empty" data-reveal>
-              <h3>{unconfirmed ? "Could not check nearby" : "Nothing listed nearby"}</h3>
+              <h3>Nothing listed nearby</h3>
               <p>
-                {unconfirmed
-                  ? "The live map data behind this list could not be reached just now, so it may be missing skin clinics that exist within " +
-                    searchedKm +
-                    " km of this spot. Try again in a minute, or search the map directly."
-                  : "OpenStreetMap, the map data behind this list, has no skin clinic registered within " +
-                    searchedKm +
-                    " km of this spot. That does not mean there are none: it means nobody has mapped them here yet."}
+                {"OpenStreetMap, the map data behind this list, has no skin clinic registered within " +
+                  searchedKm +
+                  " km of this spot. That does not mean there are none: it means nobody has mapped them here yet."}
               </p>
               <a className="btn" href={mapsSearchUrl(result.origin)} target="_blank" rel="noopener">
                 Search dermatologists on Google Maps
@@ -523,13 +506,6 @@ export default function Clinics() {
               body.data_snapshot
                 ? " — bundled OSM snapshot from " + body.data_snapshot + ", not live"
                 : " — bundled OSM snapshot, not live"
-            ) : body && body.source === "geoapify" ? (
-              <>
-                {" — live via "}
-                <a href="https://www.geoapify.com/" target="_blank" rel="noopener">
-                  Geoapify
-                </a>
-              </>
             ) : body && body.source === "overpass" ? (
               " — live from OpenStreetMap"
             ) : null}

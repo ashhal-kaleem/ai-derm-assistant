@@ -3,11 +3,11 @@
 A browser that refuses to share a location must not be the end of the clinic
 finder: the user can type a town or area instead.
 
-Geoapify's geocoder is tried first when its key is configured (the same key
-the clinic search uses): Nominatim, the free OpenStreetMap geocoder, refuses
-requests from datacentre addresses, so from the deployed backend it answers
-503 for every typed place while the clinic search beside it works. Nominatim
-stays as the no-key fallback, with the descriptive User-Agent it asks for.
+Nominatim, the free OpenStreetMap geocoder, answers first, with the descriptive
+User-Agent its usage policy asks for and a cached result per query. Photon, the
+other free OSM geocoder, is the fallback: one public geocoder refusing a
+datacentre address (Nominatim is known to do that) must not take typed places
+away with it. Both are keyless, so no key is needed for this path.
 """
 
 import json
@@ -17,12 +17,10 @@ import urllib.parse
 import urllib.request
 from typing import Dict, Optional
 
-from src.core.config import get_settings, is_real_secret
-
 logger = logging.getLogger("dermassist.geocoding")
 
-GEOAPIFY_GEOCODE_URL = "https://api.geoapify.com/v1/geocode/search"
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
+PHOTON_URL = "https://photon.komoot.io/api/"
 USER_AGENT = "DermAssistAI/3.0 (https://github.com/ashhal-kaleem/ai-derm-assistant)"
 TIMEOUT_SECONDS = 8.0
 _CACHE: Dict[str, Optional[dict]] = {}
@@ -90,18 +88,11 @@ def _fetch_json(request: urllib.request.Request):
         raise GeocodeError(f"geocoder request failed: {exc}") from exc
 
 
-def _geocode_geoapify(text: str, api_key: str) -> Optional[dict]:
-    # An explicit country ("Delhi, India") is sent as a bias with the bare
-    # place name: left in the text, Geoapify parses it oddly and the Indian
-    # Delhi drops out of the candidate list entirely.
-    hint = _country_hint(text)
-    query = {"text": text.split(",", 1)[0].strip() if hint else text,
-             "limit": 10, "lang": "en", "apiKey": api_key}
-    if hint:
-        query["bias"] = f"countrycode:{hint}"
-    params = urllib.parse.urlencode(query)
+def _geocode_photon(text: str) -> Optional[dict]:
+    """Photon: a free OSM geocoder, used when Nominatim cannot answer."""
+    params = urllib.parse.urlencode({"q": text, "limit": 10, "lang": "en"})
     request = urllib.request.Request(
-        GEOAPIFY_GEOCODE_URL + "?" + params,
+        PHOTON_URL + "?" + params,
         headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
     )
     payload = _fetch_json(request)
@@ -113,46 +104,30 @@ def _geocode_geoapify(text: str, api_key: str) -> Optional[dict]:
     candidates = []
     for feature in features:
         props = feature.get("properties") or {}
-        rank = props.get("rank") or {}
+        coords = ((feature.get("geometry") or {}).get("coordinates")) or []
+        if len(coords) < 2:
+            continue
         candidates.append({
             "props": props,
-            "name": props.get("city") or props.get("name"),
-            "alt_name": props.get("name"),
-            "country_code": (props.get("country_code") or "").lower() or None,
-            "popularity": rank.get("popularity"),
-            "importance": rank.get("importance"),
+            "coords": coords,
+            "name": props.get("name") or props.get("city"),
+            "country_code": (props.get("countrycode") or "").lower() or None,
+            # Photon carries no popularity; a place beats a street, a city beats
+            # a house number, so the type is the size signal.
+            "popularity": 2 if props.get("type") in ("city", "district", "state") else 1,
+            "importance": None,
         })
-    props = _pick(candidates, text)["props"]
+    if not candidates:
+        return None
+    best = _pick(candidates, text)
+    props, coords = best["props"], best["coords"]
     try:
-        # Area first: a typed neighbourhood must read back as that
-        # neighbourhood ("Defence Housing Authority, Karachi, Pakistan"),
-        # not collapse to the city, or the visitor cannot tell whether the
-        # search centred on their area at all.
-        formatted_parts = [part.strip() for part in (props.get("formatted") or "").split(",") if part.strip()]
-        # An amenity/building hit inside the area ("Pattoki Nursery Karachi
-        # DHA Phase 8") must not become the label: the neighbourhood fields
-        # name the area, the business name does not.
-        area = (
-            props.get("suburb") or props.get("district") or props.get("neighbourhood")
-            or (props.get("name") if props.get("result_type") not in ("amenity", "building") else None)
-            or props.get("county")
-            or (formatted_parts[0] if formatted_parts else "")
-        )
-        if not area or any(word in area.lower() for word in ("district", "division", "county")):
-            # The candidate only named an administrative area ("Karachi
-            # District"); the visitor typed the neighbourhood, so label it
-            # with their words minus the city/country they added.
-            city_words = set((props.get("city") or "").lower().split()) | set((props.get("country") or "").lower().split())
-            typed = [word for word in text.split(",", 1)[0].split()
-                     if word.lower() not in city_words]
-            if typed:
-                area = " ".join(word.upper() if len(word) <= 4 else word.title() for word in typed)
+        parts = [props.get("name"), props.get("city"), props.get("state"), props.get("country")]
         label_parts = []
-        for part in (area, props.get("city"), props.get("country") or (formatted_parts[-1] if len(formatted_parts) > 1 else "")):
+        for part in parts:
             if part and part.lower() not in {existing.lower() for existing in label_parts}:
                 label_parts.append(part)
-        label = ", ".join(label_parts) or text
-        return {"lat": float(props["lat"]), "lon": float(props["lon"]), "label": label}
+        return {"lat": float(coords[1]), "lon": float(coords[0]), "label": ", ".join(label_parts) or text}
     except (KeyError, TypeError, ValueError) as exc:
         raise GeocodeError("geocoder returned an unusable result") from exc
 
@@ -204,22 +179,19 @@ def geocode(query: str) -> Optional[dict]:
 
     result = None
     errors = []
-    api_key = get_settings().GEOAPIFY_API_KEY
-    if is_real_secret(api_key):
+    for geocoder, name in ((_geocode_nominatim, "Nominatim"), (_geocode_photon, "Photon")):
         try:
-            result = _geocode_geoapify(text, api_key)
+            result = geocoder(text)
         except GeocodeError as exc:
-            logger.warning("Geoapify geocode failed, falling back to Nominatim: %s", exc)
+            logger.warning("%s geocode failed, trying the next geocoder: %s", name, exc)
             errors.append(exc)
-    if result is None:
-        try:
-            result = _geocode_nominatim(text)
-        except GeocodeError as exc:
-            errors.append(exc)
-        # One source erroring and the other finding nothing is not proof the
-        # place does not exist; only clean "no match" answers are.
-        if result is None and errors:
-            raise errors[0]
+            continue
+        if result is not None:
+            break
+    # One source erroring and the other finding nothing is not proof the place
+    # does not exist; only clean "no match" answers are.
+    if result is None and errors:
+        raise errors[0]
 
     if len(_CACHE) >= _CACHE_MAX:
         _CACHE.pop(next(iter(_CACHE)))

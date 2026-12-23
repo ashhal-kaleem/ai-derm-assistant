@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Root `README.md` with measured full-ensemble metrics, the compact
   single-model production warning, local setup, and deployment status.
 
+### Changed
+- Removed Geoapify completely. `/clinics` answers from the OpenStreetMap Overpass
+  tier with the bundled India snapshot behind it, and `/geocode` resolves typed
+  places through Nominatim with Photon as the fallback. The provider module, the
+  `geoapify` source value, the `unconfirmed` empty-answer state, the
+  `GEOAPIFY_API_KEY` / `GEOAPIFY_TIMEOUT_SECONDS` settings and the env example
+  entries are deleted.
+
 ### Fixed
 - Clinic search: dropped the two dead Overpass mirrors (kumi.systems answers 200
   with an HTML error page, nchc.org.tw no longer resolves), raised the

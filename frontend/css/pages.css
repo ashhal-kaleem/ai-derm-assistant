@@ -31,6 +31,15 @@
 .swatch{width:52px;height:52px;background:#c99a4a;flex:none}
 .result-head h1{font-size:72px}
 .result-sub{font-size:21px;margin:14px 0 22px}
+.probs{margin:0 0 24px;max-width:760px}
+.probs-head{font-size:18px;letter-spacing:.4px;margin-bottom:10px}
+.prob-list{list-style:none;margin:0;padding:0}
+.prob{display:grid;grid-template-columns:190px 1fr 64px;align-items:center;gap:14px;padding:5px 0;font-size:19px}
+.prob-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prob-bar{display:block;height:10px;background:#e7e2d8;position:relative}
+.prob-bar i{display:block;height:100%;background:#8c7b62}
+.prob-pct{text-align:right;font-variant-numeric:tabular-nums}
+.probs-note{font-size:16px;margin-top:10px;opacity:.75}
 .result-grid{display:grid;grid-template-columns:436px 437px 1fr;gap:20px;border-top:var(--rule);padding-top:26px}
 .result-grid img{width:100%;height:326px;object-fit:cover;display:block}
 .cap{font-size:20px;margin-top:16px}
@@ -116,6 +125,11 @@
   .seg button{font-size:17px}
   .result-head h1{font-size:42px}
   .result-sub{font-size:18px}
+  .prob{grid-template-columns:1fr 52px;grid-template-areas:"name pct" "bar bar";row-gap:4px;font-size:17px}
+  .prob-name{grid-area:name;white-space:normal}
+  .prob-pct{grid-area:pct}
+  .prob-bar{grid-area:bar;height:8px}
+  .probs-note{font-size:15px}
   .meaning{font-size:18px;padding-left:0}
   .cap{font-size:17px}
   .clin-grid h1{font-size:46px}

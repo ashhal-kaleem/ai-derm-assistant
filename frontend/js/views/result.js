@@ -2,7 +2,9 @@
 import { photoDataUrl, report } from "../api.js";
 import { getScan } from "../state.js";
 import { navigate } from "../router.js";
-import { ABSTAIN, CLASS_MEANING, CLASS_PLAIN, TIER, setStatus, surety } from "../ui.js";
+import {
+  ABSTAIN, CLASS_MEANING, CLASS_PLAIN, CONFIDENCE_NOTE, TIER, setStatus, surety, topClasses,
+} from "../ui.js";
 
 export const className = "";
 
@@ -26,6 +28,11 @@ export function render(root) {
 <p class="eyebrow">YOUR RESULT</p>
 <div class="result-head"><span class="swatch" id="tier-swatch"></span><h1 id="tier-heading"></h1></div>
 <p class="result-sub" id="result-sub"></p>
+<div class="probs hidden" id="probs">
+  <p class="probs-head">How the model split its answer</p>
+  <ul class="prob-list" id="prob-list"></ul>
+  <p class="probs-note"></p>
+</div>
 <section class="result-grid">
   <div><img id="result-photo" class="hidden" alt="The photo you submitted"><p class="cap">Your photo</p></div>
   <div><img id="result-heat" class="hidden" alt="Heatmap of where the AI looked"><p class="cap">Where the AI looked</p></div>
@@ -43,6 +50,34 @@ export function render(root) {
   root.querySelector("#result-sub").textContent = abstained
     ? ABSTAIN.sub
     : "Most likely: " + plain + ". " + surety(result.confidence || 0);
+
+  // An abstention has no class to show, so the breakdown stays hidden there:
+  // listing classes would name a lesion the model refused to name.
+  if (!abstained) {
+    const rows = topClasses(result, 3);
+    if (rows.length) {
+      const list = root.querySelector("#prob-list");
+      rows.forEach((row) => {
+        const li = document.createElement("li");
+        li.className = "prob";
+        const name = document.createElement("span");
+        name.className = "prob-name";
+        name.textContent = row.name;
+        const bar = document.createElement("span");
+        bar.className = "prob-bar";
+        const fill = document.createElement("i");
+        fill.style.width = Math.max(0, Math.min(100, row.pct)).toFixed(1) + "%";
+        bar.appendChild(fill);
+        const pct = document.createElement("span");
+        pct.className = "prob-pct";
+        pct.textContent = row.pct.toFixed(1) + "%";
+        li.append(name, bar, pct);
+        list.appendChild(li);
+      });
+      root.querySelector("#probs .probs-note").textContent = CONFIDENCE_NOTE;
+      root.querySelector("#probs").classList.remove("hidden");
+    }
+  }
 
   if (scan.photo) {
     const photo = root.querySelector("#result-photo");

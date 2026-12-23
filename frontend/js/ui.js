@@ -72,6 +72,27 @@ export const ABSTAIN = {
   ],
 };
 
+// One line under every breakdown, on the page and in the report. The number is
+// the model's confidence in its own label, not an estimate of disease.
+export const CONFIDENCE_NOTE =
+  "This is the model's confidence, not the chance of disease.";
+
+// Top classes by probability, plain names, ready for display. Uses the
+// per-class probabilities the API returns; the order in all_probs is an
+// implementation detail we do not depend on here.
+export function topClasses(result, count = 3) {
+  const rows = Array.isArray(result.probabilities) ? result.probabilities : [];
+  return rows
+    .map((p) => ({
+      code: p.class_code,
+      name: CLASS_PLAIN[p.class_code] || p.class_name || p.class_code,
+      pct: Number(p.probability) * 100,
+    }))
+    .filter((row) => Number.isFinite(row.pct))
+    .sort((a, b) => b.pct - a.pct)
+    .slice(0, count);
+}
+
 export function surety(confidence) {
   if (confidence >= 0.9) return "The AI is very sure.";
   if (confidence >= 0.75) return "The AI is fairly sure.";

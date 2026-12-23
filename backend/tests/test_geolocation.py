@@ -257,6 +257,8 @@ LONDON = (51.5074, -0.1278)
 NAGPUR = (21.1458, 79.0882)
 # Outside the bundled snapshot's coverage, so the live tiers answer.
 BERLIN = (52.5200, 13.4050)
+# In India's box but outside the snapshot's coverage, so the snapshot stays quiet.
+AKOLA = (20.7002, 77.0082)
 
 
 class _Key:
@@ -477,10 +479,11 @@ def test_india_survives_a_live_outage(monkeypatch):
 
 
 def test_india_both_empty_is_a_real_empty(monkeypatch):
-    """Both sources answered and both know of nothing: the map fallback shows."""
+    """Both live sources answered and both know of nothing, and the snapshot has
+    no record either: that is a real empty answer, and the map fallback shows."""
     _geoapify_empty(monkeypatch)
     monkeypatch.setattr(GeolocationService, "search_clinics", lambda self, **kw: [])
-    result = GeolocationService().search(*NAGPUR, 25)
+    result = GeolocationService().search(*AKOLA, 25)
     assert result.clinics == []
     assert result.unconfirmed is None
 
@@ -499,7 +502,7 @@ def test_india_both_down_says_why(monkeypatch):
 
     monkeypatch.setattr(GeolocationService, "search_clinics", down)
     with pytest.raises(ClinicSearchError) as raised:
-        GeolocationService().search(*NAGPUR, 25)
+        GeolocationService().search(*AKOLA, 25)
     assert raised.value.reason == geo.REASON_UNREACHABLE
 
 
@@ -547,9 +550,76 @@ def test_route_carries_both_sources_for_an_indian_point(monkeypatch):
     _with_geoapify(monkeypatch, {})
     monkeypatch.setattr(GeolocationService, "search_clinics", lambda self, **kw: [])
     with TestClient(app) as client:
-        response = client.get("/clinics?lat=21.1498134&lon=79.0820556")
+        response = client.get("/clinics?lat=20.7002&lon=77.0082")
     assert response.status_code == 200
     body = response.json()
     assert body["clinics"] == []
     assert body["status"] == "ok"
     assert body["source"] == "geoapify"
+
+
+# --------------------------------------------------- the bundled cache (India)
+
+
+def test_snapshot_answers_only_after_both_live_sources(monkeypatch):
+    """India: Overpass, then Geoapify, then the snapshot. A public Overpass at
+    capacity must not empty the page."""
+    _geoapify_empty(monkeypatch)
+
+    def down(self, **kw):
+        raise ClinicSearchError("all Overpass mirrors failed", geo.REASON_BUSY)
+
+    monkeypatch.setattr(GeolocationService, "search_clinics", down)
+    result = GeolocationService().search(*NAGPUR, 25)
+    assert result.source == geo.SOURCE_SNAPSHOT
+    names = [c["name"] for c in result.clinics]
+    assert "Corium Skin Clinic" in names and "Mukhi Skin Clinic" in names
+    assert result.snapshot == "2026-10-09"
+    assert "ODbL" in result.attribution
+    assert result.unconfirmed is None
+
+
+def test_snapshot_never_beats_a_live_answer(monkeypatch):
+    """The live tier wins whenever it answers: the snapshot is a cache."""
+    _with_geoapify(monkeypatch, {})
+    found = [_clinic("Corium Skin Clinic", 21.13, 79.06, 2.61)]
+    monkeypatch.setattr(GeolocationService, "search_clinics", lambda self, **kw: found)
+    result = GeolocationService().search(*NAGPUR, 25)
+    assert result.source == geo.SOURCE_LIVE
+    assert result.snapshot is None
+
+
+def test_snapshot_is_not_used_outside_india(monkeypatch):
+    """New York: Geoapify, then Overpass, and the India snapshot is never asked."""
+    _geoapify_empty(monkeypatch)
+
+    def down(self, **kw):
+        raise ClinicSearchError("all Overpass mirrors failed", geo.REASON_UNREACHABLE)
+
+    monkeypatch.setattr(GeolocationService, "search_clinics", down)
+    result = GeolocationService().search(40.7128, -74.0060, 25)
+    # Geoapify answered (empty) and the live tier failed: unconfirmed, and the
+    # India snapshot is never consulted for a point outside its coverage.
+    assert result.clinics == []
+    assert result.source == geo.SOURCE_GEOAPIFY
+    assert result.snapshot is None
+
+
+def test_route_marks_a_snapshot_answer(monkeypatch):
+    from fastapi.testclient import TestClient
+    from src.api.main import app
+
+    _geoapify_empty(monkeypatch)
+
+    def down(self, **kw):
+        raise ClinicSearchError("all Overpass mirrors failed", geo.REASON_BUSY)
+
+    monkeypatch.setattr(GeolocationService, "search_clinics", down)
+    with TestClient(app) as client:
+        response = client.get("/clinics?lat=21.1498134&lon=79.0820556")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["source"] == "snapshot"
+    assert body["data_snapshot"] == "2026-10-09"
+    assert body["status"] == "ok"
+    assert len(body["clinics"]) >= 5

@@ -512,6 +512,7 @@ def find_nearby_clinics(
         clinics=[ClinicItem(**c) for c in result.clinics],
         message=None if result.clinics else EMPTY_MESSAGE,
         source=result.source,
+        data_snapshot=result.snapshot,
         attribution=result.attribution,
         radius_km=result.radius_km or radius_km,
     )

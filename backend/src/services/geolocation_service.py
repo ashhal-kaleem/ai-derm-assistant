@@ -22,7 +22,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from src.services import geoapify_provider
+from src.services import clinic_dataset, geoapify_provider
 
 logger = logging.getLogger("dermassist.geolocation")
 
@@ -84,6 +84,8 @@ _BUSY_STATUS_CODES = (429, 500, 502, 503, 504)
 # Which source answered, so the page can say where its data came from.
 SOURCE_GEOAPIFY = "geoapify"
 SOURCE_LIVE = "overpass"
+# The bundled India snapshot: a last-resort cache, never the primary answer.
+SOURCE_SNAPSHOT = "snapshot"
 LIVE_ATTRIBUTION = "© OpenStreetMap contributors, ODbL 1.0"
 # Said when every source answered and none of them knows a skin clinic here.
 EMPTY_MESSAGE = "No skin doctors found in this area."
@@ -102,6 +104,9 @@ class ClinicSearchResult:
     source: str
     attribution: str
     radius_km: float = 0.0
+    # The snapshot's date, when the bundled snapshot answered, so the page can
+    # say the data is not live.
+    snapshot: Optional[str] = None
     # Set only when the empty answer could not be confirmed by a second source:
     # the reason string (busy / broken / unreachable) of that failed confirmation.
     unconfirmed: Optional[str] = None
@@ -399,7 +404,10 @@ class GeolocationService:
 
         Inside India the live OpenStreetMap tier goes first, because that is where
         the dermatology data for Indian clinics lives; outside India Geoapify goes
-        first, because its coverage is better there. Whichever answers first with
+        first, because its coverage is better there. Inside India a bundled dated
+        snapshot sits behind both live sources as a cache, so a public Overpass
+        instance at capacity does not empty the page; it is never asked first and
+        never used outside its coverage. Whichever answers first with
         something wins. When the first source answers EMPTY, the second one is
         always asked before the visitor is told there is nothing near them: an
         empty answer from one source is a claim, not a fact. When both come back
@@ -428,9 +436,24 @@ class GeolocationService:
             geo = self._geoapify_ladder(lat, lon, radii)
             if geo and geo.clinics:
                 return geo
+            # Both live sources have had their turn. The snapshot is the cache
+            # behind them: it is a dated copy, so it only speaks when neither
+            # live source could give a list.
+            if clinic_dataset.covers(lat, lon):
+                dataset = clinic_dataset.get_dataset()
+                for radius in radii:
+                    bundled = dataset.search(lat, lon, radius, MAX_RESULTS)
+                    if bundled:
+                        return ClinicSearchResult(
+                            clinics=bundled,
+                            source=SOURCE_SNAPSHOT,
+                            attribution=dataset.attribution,
+                            radius_km=radius,
+                            snapshot=dataset.snapshot,
+                        )
             if geo is None and live_failure:
-                # Neither source answered: that is an outage, and the route turns
-                # it into a 503 with the reason instead of an empty list.
+                # Neither live source answered: that is an outage, and the route
+                # turns it into a 503 with the reason instead of an empty list.
                 raise ClinicSearchError("no source could answer", live_failure)
             return ClinicSearchResult(
                 clinics=[],

@@ -139,8 +139,13 @@ class ClinicSearchResponse(BaseModel):
     clinics: List[ClinicItem]
     status: str = "ok"
     message: Optional[str] = None
-    # Which source answered: "overpass" (live OpenStreetMap) or "geoapify".
+    # Which source answered: "overpass" (live OpenStreetMap), "geoapify", or
+    # "snapshot" (the bundled dated India copy, used only when both live
+    # sources could not give a list).
     source: Optional[str] = None
+    # The snapshot's date when source is "snapshot", so the page can say the
+    # data is a dated copy and not live.
+    data_snapshot: Optional[str] = None
     # The OSM attribution the licence requires; the page prints it with the data.
     attribution: Optional[str] = None
     # The radius the results actually came from: an empty answer at the

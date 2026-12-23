@@ -218,7 +218,12 @@ export function render(root) {
     const attribution = (body && body.attribution) || "© OpenStreetMap contributors, ODbL 1.0";
     credit.textContent = "";
     let suffix = "";
-    if (body && body.source === "geoapify") {
+    if (body && body.source === "snapshot") {
+      // A dated copy, not a live feed, and the page says so where the data is.
+      suffix = body.data_snapshot
+        ? " — bundled OSM snapshot from " + body.data_snapshot + ", not live"
+        : " — bundled OSM snapshot, not live";
+    } else if (body && body.source === "geoapify") {
       suffix = " — live via ";
     } else if (body && body.source === "overpass") {
       suffix = " — live from OpenStreetMap";

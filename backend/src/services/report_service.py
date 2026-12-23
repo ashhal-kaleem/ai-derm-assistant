@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from PIL import Image
 
+from src.domain.models import CLASS_NAMES, CLASS_PLAIN
+
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
@@ -176,6 +178,57 @@ class ReportService:
         ]))
         story.append(summary_table)
         story.append(Spacer(1, 10))
+
+        # 2b. Full class probability breakdown, for the clinician reading this
+        # report. Never printed for an abstention: the model named no class, so
+        # listing classes would contradict "Inconclusive" above.
+        if not is_abstained:
+            probs = prediction.get("probabilities") or []
+            rows = []
+            if isinstance(probs, list) and probs:
+                for item in probs:
+                    try:
+                        code = str(item.get("class_code") or "").lower()
+                        prob = float(item.get("probability") or 0.0)
+                    except (AttributeError, TypeError, ValueError):
+                        continue
+                    rows.append((code, prob))
+            else:
+                for code, prob in zip(CLASS_NAMES, prediction.get("all_probs") or []):
+                    try:
+                        rows.append((code, float(prob)))
+                    except (TypeError, ValueError):
+                        continue
+            if rows:
+                rows.sort(key=lambda r: r[1], reverse=True)
+                story.append(Paragraph("Class Probability Breakdown", self.heading_style))
+                story.append(Paragraph(
+                    "Model output, printed for clinician reference. These are the model's "
+                    "calibrated class probabilities, not the probability of disease.",
+                    self.subtitle_style,
+                ))
+                table_rows = [["Class", "Code", "Probability"]]
+                for code, prob in rows:
+                    table_rows.append([
+                        CLASS_PLAIN.get(code, code.upper() or "Unknown"),
+                        (code or "unk").upper(),
+                        f"{prob * 100:.1f}%",
+                    ])
+                prob_table = Table(table_rows, colWidths=[2.6 * inch, 1.2 * inch, 1.4 * inch])
+                prob_table.setStyle(TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#ECEFF1")),
+                    ("BOX", (0, 0), (-1, -1), 0.8, colors.HexColor("#CFD8DC")),
+                    ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#ECEFF1")),
+                    ("ALIGN", (2, 1), (2, -1), "RIGHT"),
+                    ("TOPPADDING", (0, 0), (-1, -1), 4),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ]))
+                story.append(prob_table)
+                story.append(Paragraph(
+                    "This is the model's confidence, not the chance of disease.",
+                    self.subtitle_style,
+                ))
+                story.append(Spacer(1, 10))
 
         # 3. Visual Evidence (Photo + analytical CAM heatmap side-by-side)
         orig_img_flow = self._prepare_image_flowable(original_image_b64 or prediction.get("image_b64"))

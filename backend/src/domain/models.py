@@ -82,6 +82,19 @@ DIAGNOSIS_CATALOG: Dict[str, DiagnosisMetadata] = {
 
 CLASS_NAMES: List[str] = ["akiec", "bcc", "bkl", "df", "mel", "nv", "vasc"]
 
+# Patient-facing names, kept in step with frontend/js/ui.js CLASS_PLAIN. The
+# report prints these next to the codes so a clinician reads "Melanoma (MEL)"
+# rather than a bare abbreviation.
+CLASS_PLAIN: Dict[str, str] = {
+    "akiec": "Actinic keratosis",
+    "bcc": "Basal cell carcinoma",
+    "bkl": "Seborrheic keratosis",
+    "df": "Dermatofibroma",
+    "mel": "Melanoma",
+    "nv": "Common mole",
+    "vasc": "Blood vessel spot",
+}
+
 
 @dataclass
 class ClassProbability:

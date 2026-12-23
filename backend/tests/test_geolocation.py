@@ -145,7 +145,7 @@ def test_502_is_busy_not_broken(monkeypatch):
     assert err.value.reason == geo.REASON_BUSY
 
 
-def test_query_retries_the_primary_then_moves_on(monkeypatch):
+def test_query_races_the_first_two_mirrors(monkeypatch):
     calls = []
     svc = GeolocationService()
     svc.OVERPASS_URLS = ("https://primary", "https://second")
@@ -159,7 +159,8 @@ def test_query_retries_the_primary_then_moves_on(monkeypatch):
     monkeypatch.setattr(svc, "_post", fake_post)
     monkeypatch.setattr(geo.time, "sleep", lambda seconds: None)
     assert svc._query("query") == {"elements": []}
-    assert calls == ["https://primary"] * geo.PRIMARY_ATTEMPTS + ["https://second"]
+    # The busy primary no longer blocks the second mirror behind retries.
+    assert sorted(calls) == ["https://primary", "https://second"]
 
 
 def test_every_mirror_busy_reports_busy(monkeypatch):

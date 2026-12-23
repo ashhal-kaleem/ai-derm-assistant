@@ -16,6 +16,7 @@ import logging
 import re
 import math
 import threading
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 import time
 import urllib.error
 import urllib.parse
@@ -298,38 +299,63 @@ class GeolocationService:
         return payload
 
     def _query(self, query: str) -> Dict[str, Any]:
-        """Run one query across the mirrors, retrying the primary with backoff.
+        """Run one query across the mirrors, racing the first two.
 
-        Raises ClinicSearchError carrying the most actionable failure reason when
-        every attempt fails.
+        Sequential mirrors meant a busy primary (502 in 0.5 s, retried) plus
+        a slow second mirror burned the whole deadline before the mirrors
+        that might answer were asked; at UET Lahore that read as "no live
+        data" twice in a row while Geoapify knew two clinics 12 km away.
+        Racing the primary against mail.ru costs one extra public-instance
+        query and takes whichever answers first.
+
+        Raises ClinicSearchError carrying the most actionable failure reason
+        when every attempt fails.
         """
         deadline = time.monotonic() + SEARCH_DEADLINE_SECONDS
         failures: List[_MirrorFailure] = []
-        for url in self.OVERPASS_URLS:
-            attempts = PRIMARY_ATTEMPTS if url == self.OVERPASS_URLS[0] else 1
-            for attempt in range(1, attempts + 1):
-                remaining = deadline - time.monotonic()
-                if remaining <= 1.0:
-                    failures.append(_MirrorFailure(REASON_UNREACHABLE, "search deadline reached"))
-                    logger.warning("Overpass search deadline reached before trying %s", url)
-                    break
-                timeout = min(MIRROR_TIMEOUT_SECONDS, remaining)
-                try:
-                    return self._post(url, query, timeout)
-                except _MirrorFailure as failure:
-                    failures.append(failure)
-                    logger.warning(
-                        "Overpass %s attempt %d/%d failed (%s): %s",
-                        url, attempt, attempts, failure.reason, failure.detail,
-                    )
-                    if attempt < attempts:
-                        pause = min(
-                            RETRY_BACKOFF_SECONDS * (2 ** (attempt - 1)),
-                            max(0.0, deadline - time.monotonic() - 1.0),
-                        )
-                        if pause > 0:
-                            time.sleep(pause)
-            # A mirror that is broken or unreachable is not worth another pass.
+        urls = list(self.OVERPASS_URLS)
+        # Race the first two, then a primary retry (capacity windows open
+        # and close in seconds), then the remaining mirrors.
+        plan = urls[:2] + urls[:1] + urls[2:]
+
+        def attempt(url: str):
+            remaining = deadline - time.monotonic()
+            if remaining <= 1.0:
+                raise _MirrorFailure(REASON_UNREACHABLE, "search deadline reached")
+            return self._post(url, query, min(MIRROR_TIMEOUT_SECONDS, remaining))
+
+        first, rest = plan[:2], plan[2:]
+        if len(first) == 2:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                pending = {pool.submit(attempt, url): url for url in first}
+                while pending:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    done, _ = wait(pending, timeout=remaining, return_when=FIRST_COMPLETED)
+                    if not done:
+                        break
+                    for future in done:
+                        url = pending.pop(future)
+                        try:
+                            return future.result()
+                        except _MirrorFailure as failure:
+                            failures.append(failure)
+                            logger.warning("Overpass %s failed (%s): %s", url, failure.reason, failure.detail)
+                # Leaving the pool waits for stragglers; their socket timeout
+                # is capped by the deadline, so this cannot overrun it much.
+        else:
+            rest = plan
+
+        for url in rest:
+            if deadline - time.monotonic() <= 1.0:
+                break
+            try:
+                return attempt(url)
+            except _MirrorFailure as failure:
+                failures.append(failure)
+                logger.warning("Overpass %s failed (%s): %s", url, failure.reason, failure.detail)
+
         reason = _worst_reason(failures)
         summary = "; ".join(f"{f.reason}: {f.detail}" for f in failures[-3:]) or "no mirrors configured"
         raise ClinicSearchError(f"all Overpass mirrors failed ({reason}): {summary}", reason)

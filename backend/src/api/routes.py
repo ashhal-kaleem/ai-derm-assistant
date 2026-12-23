@@ -6,7 +6,7 @@ from typing import Any, Dict, Optional
 from PIL import Image, ImageOps
 
 from starlette.concurrency import run_in_threadpool
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import JSONResponse
 
 from src.api.dependencies import (
@@ -468,6 +468,7 @@ def get_lesion_timeline(
     dependencies=[Depends(enforce_standard_rate_limit)],
 )
 def find_nearby_clinics(
+    response: Response,
     lat: float = Query(..., description="User latitude"),
     lon: float = Query(..., description="User longitude"),
     radius_km: float = Query(25.0, le=50.0, description="Search radius in kilometers (default 25, max 50)"),
@@ -482,7 +483,9 @@ def find_nearby_clinics(
     503 means both sources failed.
     """
     try:
-        result = geo_service.search(lat=lat, lon=lon, radius_km=radius_km)
+        # Rounded to ~100 m: nearby visitors share one CDN cache entry,
+        # and exact GPS coordinates never reach the map providers.
+        result = geo_service.search(lat=round(lat, 3), lon=round(lon, 3), radius_km=radius_km)
     except ClinicSearchError as exc:
         # 503, not 200: a map outage is a failure of this endpoint, and monitoring
         # and retries have to be able to see it. The body still carries the reason
@@ -508,6 +511,11 @@ def find_nearby_clinics(
             radius_km=result.radius_km or radius_km,
             reason=result.unconfirmed,
         )
+    if result.clinics:
+        # A good list for an area stays good for hours; caching it at the
+        # edge means the next visitor there does not wait on busy public
+        # map instances at all. Empty/unconfirmed answers are never cached.
+        response.headers["Cache-Control"] = "public, s-maxage=21600, stale-while-revalidate=86400"
     return ClinicSearchResponse(
         clinics=[ClinicItem(**c) for c in result.clinics],
         message=None if result.clinics else EMPTY_MESSAGE,

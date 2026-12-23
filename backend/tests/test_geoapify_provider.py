@@ -8,7 +8,7 @@ import pytest
 
 import src.services.geoapify_provider as geoapify
 import src.services.geolocation_service as geo
-from src.services.geolocation_service import ClinicSearchError, GeolocationService
+from src.services.geolocation_service import GeolocationService
 
 
 class _Settings:

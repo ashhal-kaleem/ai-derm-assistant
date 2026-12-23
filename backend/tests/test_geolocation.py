@@ -750,3 +750,93 @@ def test_a_full_live_answer_is_not_topped_up(monkeypatch):
     result = GeolocationService().search(*NAGPUR, 50)
     assert len(result.clinics) == 12
     assert not any(c.get("from_snapshot") for c in result.clinics)
+
+
+# ------------------------------------------------------- the live tier circuit
+
+
+def _reset_circuit():
+    geo.GeolocationService._circuit_open_until = 0.0
+
+
+def test_a_failed_live_tier_opens_the_circuit(monkeypatch):
+    """One outage must not cost every later request its retries."""
+    _reset_circuit()
+    calls = []
+
+    def down(url, query, timeout):
+        calls.append(url)
+        raise geo._MirrorFailure(geo.REASON_BUSY, "HTTP 502 at capacity")
+
+    svc = GeolocationService()
+    monkeypatch.setattr(svc, "_post", down)
+    monkeypatch.setattr(geo.time, "sleep", lambda seconds: None)
+    with pytest.raises(ClinicSearchError):
+        svc.search_clinics(21.1498134, 79.0820556, 50)
+    first = len(calls)
+    assert first >= 1 and svc.circuit_is_open()
+    with pytest.raises(ClinicSearchError):
+        svc.search_clinics(21.1498134, 79.0820556, 50)
+    assert len(calls) == first, "the second call must not touch the network"
+    _reset_circuit()
+
+
+def test_an_open_circuit_is_skipped_without_a_request(monkeypatch):
+    _reset_circuit()
+    svc = GeolocationService()
+    svc._open_circuit()
+
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("an open circuit must not make a request")
+
+    monkeypatch.setattr(svc, "_post", must_not_run)
+    with pytest.raises(ClinicSearchError) as raised:
+        svc.search_clinics(21.1498134, 79.0820556, 50)
+    assert raised.value.reason == geo.REASON_BUSY
+    _reset_circuit()
+
+
+def test_the_circuit_closes_when_a_mirror_answers(monkeypatch):
+    _reset_circuit()
+    svc = GeolocationService()
+    svc._open_circuit()
+    geo.GeolocationService._circuit_open_until = 0.0
+    monkeypatch.setattr(svc, "_post", lambda url, query, timeout: {"elements": []})
+    assert svc.search_clinics(21.1498134, 79.0820556, 50) == []
+    assert not svc.circuit_is_open()
+
+
+def test_an_open_circuit_falls_through_to_the_snapshot(monkeypatch):
+    """Nagpur with the live tier down and Geoapify empty: the snapshot answers,
+    and nothing goes to the network."""
+    _reset_circuit()
+    _with_geoapify(monkeypatch, {})
+    svc = GeolocationService()
+    svc._open_circuit()
+
+    def no_network(*args, **kwargs):
+        raise AssertionError("an open circuit must not make a request")
+
+    monkeypatch.setattr(svc, "_post", no_network)
+    result = svc.search(21.1498134, 79.0820556, 50)
+    assert result.clinics, "an open circuit must not empty the page"
+    assert result.source in (geo.SOURCE_SNAPSHOT, geo.SOURCE_GEOAPIFY)
+    _reset_circuit()
+
+
+def test_the_live_tier_budget_is_short():
+    """45-52 s cold pages came from a 20 s deadline plus retries; the budget is
+    now measured against a 0.5 s healthy answer."""
+    assert geo.SEARCH_DEADLINE_SECONDS <= 12.0
+    assert geo.MIRROR_TIMEOUT_SECONDS <= 6.0
+    assert 30.0 <= geo.CIRCUIT_OPEN_SECONDS <= 300.0
+
+
+def test_the_page_says_which_stage_it_is_at():
+    """A cold search asks a public service first: the page must say so instead
+    of leaving one line spinning for half a minute."""
+    from pathlib import Path
+
+    jsx = (Path(__file__).resolve().parents[2] / "frontend" / "src" / "views" / "Clinics.jsx").read_text()
+    assert "Checking the live map data…" in jsx
+    assert "falling back to saved map data" in jsx

@@ -1,10 +1,12 @@
 // About.
+import { wordBlurMarkup } from "../effects/word-blur.js";
+
 export const className = "";
 
 export function render(root) {
   root.innerHTML = `
 <section class="about-hero" data-reveal>
-  <h1>How DermAssist works.</h1>
+  <h1>${wordBlurMarkup(["How DermAssist works."])}</h1>
   <p>You take a photo of a skin spot. The AI compares it with thousands of checked skin images and tells you how worried to be, and shows where it looked.</p>
 </section>
 <section class="about-cols">

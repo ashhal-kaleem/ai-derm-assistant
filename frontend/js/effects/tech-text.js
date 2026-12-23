@@ -137,7 +137,7 @@ export function createTechText(container, options = {}) {
     else wake();
   };
 
-  function sprite(s, view, glyph, stroke) {
+  function sprite(s, view, glyph, stroke, baseline) {
     const pad = Math.ceil(s.strokeWidth * 2 + 4);
     const left = glyph.box.x1 - pad;
     const top = glyph.box.y1 - pad;
@@ -158,15 +158,15 @@ export function createTechText(container, options = {}) {
       if (s.lineStyle !== "solid") {
         c.setLineDash([Math.max(1, s.dashLength), Math.max(1, s.dashGap)]);
       }
-      c.strokeText(glyph.char, glyph.x, view.baseline);
+      c.strokeText(glyph.char, glyph.x, baseline);
       c.setLineDash([]);
       c.globalCompositeOperation = "destination-out";
       c.fillStyle = "#000000";
-      c.fillText(glyph.char, glyph.x, view.baseline);
+      c.fillText(glyph.char, glyph.x, baseline);
       c.globalCompositeOperation = "source-over";
     } else {
       c.fillStyle = s.color;
-      c.fillText(glyph.char, glyph.x, view.baseline);
+      c.fillText(glyph.char, glyph.x, baseline);
     }
     return { image, left, top };
   }
@@ -259,8 +259,8 @@ export function createTechText(container, options = {}) {
           velocity: { x: 0, y: 0 },
           outline: 0,
           index: i,
-          fill: sprite(s, next, base, false),
-          dashes: sprite(s, next, base, true),
+          fill: sprite(s, next, base, false, baseline),
+          dashes: sprite(s, next, base, true, baseline),
         });
       });
     });
@@ -618,8 +618,10 @@ export function createTechText(container, options = {}) {
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
     layoutKey = "";
-    if (reducedMotion) drawStatic();
-    else wake();
+    // First paint: a complete frame straight away, then animate over it. The
+    // heading is never an empty box on a slow connection.
+    drawStatic();
+    if (!reducedMotion) wake();
   }
 
   const canDrag = (s) =>

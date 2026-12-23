@@ -466,9 +466,8 @@ def find_nearby_clinics(
     """
     Nearby dermatologists and skin clinics.
 
-    Answered from the bundled OSM snapshot in-process for covered coordinates
-    (India), and from a live Overpass query only where the snapshot does not
-    reach. An empty list is a real answer; 503 means the live tier failed.
+    Answered by Geoapify, with Overpass as the last resort. An empty list is a
+    real answer; 503 means every source failed.
     """
     try:
         result = geo_service.search(lat=lat, lon=lon, radius_km=radius_km)
@@ -488,7 +487,6 @@ def find_nearby_clinics(
         clinics=[ClinicItem(**c) for c in result.clinics],
         message=None if result.clinics else EMPTY_MESSAGE,
         source=result.source,
-        data_snapshot=result.snapshot,
         attribution=result.attribution,
         radius_km=result.radius_km or radius_km,
     )

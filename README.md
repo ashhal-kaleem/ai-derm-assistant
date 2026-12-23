@@ -101,7 +101,7 @@ headers, and request-id access logs that never log bodies or query strings.
 | `POST /clinical-summary` | Plain-language educational summary for a result |
 | `POST /report` | PDF report for a result |
 | `GET/POST /history`, `GET /history/lesions`, `GET /history/{lesion_id}` | Longitudinal lesion history (Supabase Auth) |
-| `GET /clinics` | Nearby dermatology clinics: bundled OSM snapshot first, live Overpass only outside its coverage |
+| `GET /clinics` | Nearby dermatology clinics from Geoapify, with OpenStreetMap Overpass as the last resort |
 | `POST /feedback`, `GET /feedback/summary` | Result feedback; summary is admin-only |
 
 ## Run it locally
@@ -157,75 +157,29 @@ from the Vercel project.
 
 ## Clinic data
 
-`/clinics` answers from a bundled snapshot of OpenStreetMap health facilities,
-searched in-process, so a demo never depends on a public API staying up.
+`/clinics` answers from Geoapify's Places API, with OpenStreetMap Overpass as the
+last resort. There is no bundled dataset in the repository.
 
 | | |
 |---|---|
-| Source | [Humanitarian OpenStreetMap Team export on HDX](https://data.humdata.org/dataset/hotosm_ind_health_facilities), dataset `hotosm_ind_health_facilities` |
-| Licence | Open Database License (ODbL 1.0), © OpenStreetMap contributors |
-| Snapshot | 2026-10-09 (export generated 2026-10-11) |
-| Records in the export | 139,664 health facilities |
-| Bundled after filtering | 1,123 dermatology-tier, 1,337 fill-tier (0.24 MB JSON, 0.07 MB gzipped) |
-| File | `backend/data/india_health_facilities.json.gz`, loaded lazily on first request |
+| Source | [Geoapify Places](https://apidocs.geoapify.com/docs/places/), GET `/v2/places`, categories `healthcare.clinic_or_praxis.dermatology` then `healthcare.clinic_or_praxis,healthcare.hospital`, `filter=circle:lon,lat,radiusMetres`, `bias=proximity:lon,lat` |
+| Key | `GEOAPIFY_API_KEY`, production only. Free plan: 3,000 credits a day, one credit per 20 places returned |
+| Licence | Data is OSM-derived: © OpenStreetMap contributors, ODbL 1.0, printed with every result |
+| Attribution | The page prints the OSM attribution and a follow link to Geoapify, which its free plan requires |
+| Last resort | OpenStreetMap Overpass, best effort, with the busy/broken distinction in `backend/src/services/geolocation_service.py` |
 
-The dermatology tier is `healthcare=dermatology`, then
-`healthcare:speciality` containing `dermatolog`, then names matching
-derma/skin/laser/cosmetic/aesthetic on clinics, doctors and hospitals. Names
-that only say "laser" are often eye centres, so they rank behind the rest, and
-a name that says laser or skin together with vision, eye, ophthalm or LASIK is
-dropped: it is an eye centre, and badging it "Dermatologist" would be wrong.
+A place is badged a dermatologist only when Geoapify's own category says
+dermatology. The fill tier, for slots the dermatologists leave, keeps only names
+that say plastic or cosmetic surgery, general practice, family practice or
+primary care, and drops eye, dental, homeopathy, Ayurveda, nursing home,
+endoscopy, laboratory, pharmacy and diagnostic names: an eye hospital is not a
+skin doctor, and a short honest list beats a long wrong one.
 
-The fill tier only holds providers who plausibly treat skin: plastic and
-cosmetic surgery, general practice, family clinics and primary care. Eye
-hospitals, dental clinics, homeopathy, Ayurveda, nursing homes and hospitals
-whose only claim is being a hospital are excluded, because an eye hospital
-ranked above a real skin clinic is worse than a shorter list.
-
-Coordinates are tested against the country outline the export was clipped to
-(geoBoundaries gbOpen IND ADM0, simplified), not a bounding box, so Lahore,
-Kathmandu and Dhaka fall through to the live tiers rather than getting an empty
-answer.
-
-The lookup is three tiers, and the response says which one answered (`source`):
-
-| Tier | Source | When |
-|---|---|---|
-| 1 | `bundled` | Any coordinate inside the snapshot's coverage, when it has results. In-process, no network, no key. |
-| 2 | `geoapify` | Outside the snapshot's coverage whenever `GEOAPIFY_API_KEY` is set; and inside it only when the snapshot has nothing. [Geoapify Places](https://apidocs.geoapify.com/docs/places/) (free plan: 3,000 credits a day, one credit per 20 places). |
-| 3 | `overpass` | Outside the snapshot's coverage, when Geoapify is unset or failing. Best effort, with the busy/broken distinction and timeouts in `backend/src/services/geolocation_service.py`. |
-
-The order is deliberate: Geoapify is much better than the snapshot outside
-India, and worse inside it, because Indian clinics carry dermatology tags in OSM
-that Geoapify's categorisation does not reproduce, so its Indian answers are
-hospitals rather than skin doctors. A Geoapify result is badged a dermatologist
-only when Geoapify's own category says dermatology.
-
-Searches start at 25 km, because 10 km mostly returns nothing in India and every
-card already shows its own distance. An empty answer is widened to 50 km before
-it is reported, and the response carries the radius the results came from
-(`radius_km`). There is no radius control: the only thing the visitor chooses is
-the place, their own or a town typed into the field. Only when all three are empty does the page say there are no
-skin doctors in the dataset for that area, and it keeps the widen control and
-the place search in view.
-
-A Geoapify failure falls through to Overpass; it never fails the request. With
-the key unset, tier 2 is inert and the service behaves exactly as tiers 1 + 3.
-Geoapify's free plan requires a follow link to Geoapify next to the data it
-served, so the page prints it for that tier, along with the OSM attribution.
-
-The data is a snapshot, not a live feed. The response carries the snapshot date
-and the attribution, and the page prints them under the results, which the ODbL
-requires.
-
-To rebuild after a refresh:
-
-```bash
-cd backend
-python3 scripts/build_clinic_dataset.py health_facilities.geojson geoBoundaries-IND-ADM0_simplified.geojson
-```
-
-Update `SNAPSHOT` in that script and this table when you do.
+Searches start at 25 km and widen to 50 when that is empty; the response carries
+the radius the results came from (`radius_km`). There is no radius control: every
+card shows its own distance, and the only thing the visitor chooses is the place,
+their own or a town typed into the field. A refused location or an empty result
+still leaves the map and the place field usable.
 
 ## Limitations
 

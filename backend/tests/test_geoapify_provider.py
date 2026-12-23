@@ -177,33 +177,6 @@ def test_configured_geoapify_answers_before_overpass(monkeypatch):
     assert [c["name"] for c in result.clinics] == ["Geo Clinic"]
 
 
-def test_bundled_answers_india_before_geoapify(monkeypatch):
-    """Inside the bundled coverage the snapshot answers first: Geoapify has no
-    dermatology categorisation for Indian clinics and answers with hospitals."""
-    monkeypatch.setattr(geoapify, "get_settings", lambda: _Settings())
-
-    def geoapify_must_not_run(*args, **kwargs):
-        raise AssertionError("Geoapify must not pre-empt the bundle for India")
-
-    monkeypatch.setattr(geoapify, "search", geoapify_must_not_run)
-    result = GeolocationService().search(21.1458, 79.0882, 25)
-    assert result.source == geo.SOURCE_BUNDLED
-    assert any(c["is_dermatology"] for c in result.clinics)
-
-
-def test_geoapify_answers_an_indian_point_the_bundle_cannot(monkeypatch):
-    """Akola has nothing in the bundle, so Geoapify gets the question."""
-    monkeypatch.setattr(geoapify, "get_settings", lambda: _Settings())
-    monkeypatch.setattr(geoapify, "search", lambda lat, lon, radius, limit: [
-        {"name": "Geo Akola Skin", "lat": lat, "lon": lon, "distance_km": 0.3, "address": None,
-         "phone": None, "category": "Dermatology", "is_dermatology": True,
-         "directions_url": "https://www.google.com/maps/dir/?api=1&destination=20.7,77.0"},
-    ])
-    result = GeolocationService().search(26.0, 71.0, 25)
-    assert result.source == geo.SOURCE_GEOAPIFY
-    assert [c["name"] for c in result.clinics] == ["Geo Akola Skin"]
-
-
 def test_geoapify_never_badges_a_place_dermatology_without_the_category(monkeypatch):
     """A clinic whose name says "skin" but whose category does not is not a
     dermatologist, and it must not rank above one that is."""
@@ -234,19 +207,3 @@ def test_geoapify_skips_the_fill_query_when_dermatology_fills_the_list(monkeypat
     assert len(out) == 12
 
 
-def test_bundled_snapshot_answers_india_when_no_key_is_set(monkeypatch):
-    class _Empty:
-        GEOAPIFY_API_KEY = None
-
-    monkeypatch.setattr(geoapify, "get_settings", lambda: _Empty())
-    result = GeolocationService().search(21.1458, 79.0882, 10)
-    assert result.source == geo.SOURCE_BUNDLED
-    assert result.clinics
-
-
-def test_geoapify_empty_for_india_falls_through_to_the_bundle(monkeypatch):
-    monkeypatch.setattr(geoapify, "get_settings", lambda: _Settings())
-    monkeypatch.setattr(geoapify, "search", lambda lat, lon, radius, limit: [])
-    result = GeolocationService().search(21.1458, 79.0882, 10)
-    assert result.source == geo.SOURCE_BUNDLED
-    assert result.clinics

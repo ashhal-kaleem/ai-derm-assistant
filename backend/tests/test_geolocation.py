@@ -4,7 +4,7 @@ import urllib.error
 
 import pytest
 
-import src.services.clinic_dataset as clinic_dataset
+import src.services.geoapify_provider as geoapify
 import src.services.geolocation_service as geo
 from src.services.geolocation_service import ClinicSearchError, GeolocationService
 
@@ -249,161 +249,99 @@ def test_queries_are_bounded_and_narrow():
     assert "general practice" in fill
 
 
-# ---------------------------------------------------------------- bundled tier
-# The India snapshot in the repo answers in-process. These tests pin the parts
-# the licence and the product both depend on: the date and attribution travel
-# with the data, dermatologists come first, and no request for a covered point
-# ever waits on Overpass.
+# ------------------------------------------------------- source order, widening
+# Geoapify answers first, Overpass is the last resort, and an empty radius is
+# widened before anybody is told there is nothing.
 
-NAGPUR = (21.1458, 79.0882)
-MUMBAI = (19.0760, 72.8777)
-PUNE = (18.5204, 73.8567)
-DELHI = (28.6139, 77.2090)
 LONDON = (51.5074, -0.1278)
+NAGPUR = (21.1458, 79.0882)
 
 
-def test_bundled_coverage_bounds():
-    assert clinic_dataset.covers(*NAGPUR)
-    assert clinic_dataset.covers(*DELHI)
-    assert not clinic_dataset.covers(*LONDON)
-    assert not clinic_dataset.covers(40.7128, -74.0060)
+class _Key:
+    GEOAPIFY_API_KEY = "test-key"
 
 
-def test_bundled_snapshot_is_odbl_and_dated():
-    dataset = clinic_dataset.get_dataset()
-    assert dataset.snapshot == "2026-10-09"
-    assert "ODbL" in dataset.attribution
-    assert "OpenStreetMap" in dataset.attribution
-    assert len(dataset.dermatology) > 1000
-    assert len(dataset.general) > 500
+def _with_geoapify(monkeypatch, results_by_radius):
+    monkeypatch.setattr(geoapify, "get_settings", lambda: _Key())
+
+    def fake_search(lat, lon, radius, limit):
+        return list(results_by_radius.get(radius, []))
+
+    monkeypatch.setattr(geoapify, "search", fake_search)
 
 
-def test_fill_tier_holds_no_eye_or_dental_or_nursing_home():
-    """An eye hospital is not a skin doctor: the fill tier is skin surgery and
-    general practice only."""
-    import re
-
-    dataset = clinic_dataset.get_dataset()
-    categories = {row[3] for row in dataset.general}
-    assert categories <= {"Plastic surgery", "General practice"}
-    not_skin = re.compile(
-        r"\beye\b|ophthalm|netra|dental|dentist|homeo|ayurved|nursing home|physiotherap|maternity", re.I
-    )
-    offenders = [row[0] for row in dataset.general if not_skin.search(row[0])]
-    assert offenders == []
+def _clinic(name, lat, lon, distance, derm=True):
+    return {
+        "name": name, "lat": lat, "lon": lon, "distance_km": distance,
+        "address": None, "phone": None,
+        "category": "Dermatology" if derm else "Clinic",
+        "is_dermatology": derm,
+        "directions_url": f"https://www.google.com/maps/dir/?api=1&destination={lat},{lon}",
+    }
 
 
-@pytest.mark.parametrize("point", [NAGPUR, MUMBAI, PUNE, DELHI])
-def test_indian_cities_return_real_skin_clinics(point):
-    result = GeolocationService().search(point[0], point[1], 10)
-    assert result.source == geo.SOURCE_BUNDLED
-    assert result.snapshot == "2026-10-09"
-    assert result.clinics, "the bundled snapshot should cover every metro"
-    assert result.clinics[0]["is_dermatology"]
-    assert result.clinics[0]["name"]
-    assert result.clinics[0]["distance_km"] <= 10
-    flags = [c["is_dermatology"] for c in result.clinics]
-    assert flags == sorted(flags, reverse=True), "dermatologists first, then the general tier"
-    general = [c["distance_km"] for c in result.clinics if not c["is_dermatology"]]
-    assert general == sorted(general), "nearest first inside the general tier"
-    assert result.clinics[0]["directions_url"].startswith("https://www.google.com/maps/dir/")
-
-
-def test_covered_coordinates_never_call_overpass(monkeypatch):
-    def explode(*args, **kwargs):
-        raise AssertionError("Overpass must not be reached for a covered coordinate")
-
-    monkeypatch.setattr(GeolocationService, "search_clinics", explode)
-    result = GeolocationService().search(*MUMBAI, 10)
-    assert result.source == geo.SOURCE_BUNDLED
-    assert result.clinics
-
-
-def test_outside_coverage_falls_back_to_the_live_tier(monkeypatch):
-    svc = GeolocationService()
-    monkeypatch.setattr(svc, "_query", lambda query: {"elements": [
-        {"type": "node", "lat": 51.5074, "lon": -0.1278,
-         "tags": {"healthcare": "doctor", "healthcare:speciality": "dermatology", "name": "London Skin Clinic"}},
-    ]})
-    result = svc.search(LONDON[0], LONDON[1], 10)
-    assert result.source == geo.SOURCE_LIVE
-    assert result.snapshot is None
-    assert [c["name"] for c in result.clinics] == ["London Skin Clinic"]
-
-
-def test_radius_is_respected_and_bounded():
-    svc = GeolocationService()
-    near = svc.search(NAGPUR[0], NAGPUR[1], 1)
-    wide = svc.search(NAGPUR[0], NAGPUR[1], 50)
-    # A radius with nothing in it is widened, so the answer reports the radius
-    # it actually used and every distance fits inside it.
-    assert near.radius_km >= 1.0
-    assert all(c["distance_km"] <= near.radius_km for c in near.clinics)
-    assert wide.radius_km == 50.0
-    assert all(c["distance_km"] <= 50.0 for c in wide.clinics)
-    assert len(wide.clinics) <= geo.MAX_RESULTS
-
-
-def test_an_empty_radius_is_widened_before_giving_up():
-    """Kutch has nothing within 10 km and three clinics within 25: the answer
-    says which radius it came from instead of claiming there is nothing."""
-    result = GeolocationService().search(23.0, 70.0, 10)
-    assert result.clinics
+def test_geoapify_answers_first(monkeypatch):
+    _with_geoapify(monkeypatch, {25.0: [_clinic("London Skin", *LONDON, 0.5)]})
+    result = GeolocationService().search(*LONDON, 25)
+    assert result.source == geo.SOURCE_GEOAPIFY
+    assert [c["name"] for c in result.clinics] == ["London Skin"]
     assert result.radius_km == 25.0
-    assert all(c["distance_km"] <= 25.0 for c in result.clinics)
 
 
-def test_genuinely_empty_area_reports_the_widest_radius():
-    result = GeolocationService().search(26.0, 71.0, 10)
+def test_overpass_is_the_last_resort(monkeypatch):
+    _with_geoapify(monkeypatch, {})
+    svc = GeolocationService()
+    monkeypatch.setattr(svc, "_query", lambda q: {"elements": [
+        {"type": "node", "lat": 51.5074, "lon": -0.1278,
+         "tags": {"healthcare": "doctor", "healthcare:speciality": "dermatology", "name": "Fallback Derm"}},
+    ]})
+    result = svc.search(*LONDON, 25)
+    assert result.source == geo.SOURCE_LIVE
+    assert [c["name"] for c in result.clinics] == ["Fallback Derm"]
+
+
+def test_an_empty_radius_is_widened_to_50(monkeypatch):
+    _with_geoapify(monkeypatch, {50.0: [_clinic("Far Skin Clinic", 21.2, 79.2, 40.0)]})
+    monkeypatch.setattr(GeolocationService, "search_clinics", lambda self, **kw: [])
+    result = GeolocationService().search(*NAGPUR, 25)
+    assert result.clinics
+    assert result.radius_km == 50.0
+
+
+def test_genuinely_empty_reports_the_widest_radius(monkeypatch):
+    _with_geoapify(monkeypatch, {})
+    monkeypatch.setattr(GeolocationService, "search_clinics", lambda self, **kw: [])
+    result = GeolocationService().search(*NAGPUR, 25)
     assert result.clinics == []
     assert result.radius_km == 50.0
 
 
-def test_route_defaults_to_25_km_and_reports_it():
+def test_route_reports_source_attribution_and_radius(monkeypatch):
     from fastapi.testclient import TestClient
     from src.api.main import app
 
+    _with_geoapify(monkeypatch, {25.0: [_clinic("London Skin", *LONDON, 0.5)]})
     with TestClient(app) as client:
-        response = client.get("/clinics?lat=23.0&lon=70.0")
+        response = client.get("/clinics?lat=51.5074&lon=-0.1278")
     assert response.status_code == 200
     body = response.json()
+    assert body["source"] == "geoapify"
     assert body["radius_km"] == 25.0
-    assert body["clinics"]
+    assert "ODbL" in body["attribution"]
+    assert "data_snapshot" not in body
+    assert body["clinics"][0]["is_dermatology"] is True
 
 
-def test_a_25_km_request_widens_to_50_when_empty():
-    result = GeolocationService().search(26.0, 71.0, 25)
-    assert result.clinics == []
-    assert result.radius_km == 50.0
-
-
-def test_empty_bundled_answer_is_a_real_answer():
-    """Rural Rajasthan has no mapped skin clinic; that is a 200 with a sentence,
-    never a service error, because there is no service involved."""
+def test_route_empty_answer_is_200_with_the_message(monkeypatch):
     from fastapi.testclient import TestClient
     from src.api.main import app
 
+    _with_geoapify(monkeypatch, {})
+    monkeypatch.setattr(GeolocationService, "search_clinics", lambda self, **kw: [])
     with TestClient(app) as client:
-        response = client.get("/clinics?lat=26.0&lon=71.0")
+        response = client.get("/clinics?lat=21.1458&lon=79.0882")
     assert response.status_code == 200
     body = response.json()
     assert body["clinics"] == []
-    assert body["status"] == "ok"
     assert body["message"] == geo.EMPTY_MESSAGE
-    assert body["source"] == geo.SOURCE_BUNDLED
-    assert body["reason"] is None
     assert body["radius_km"] == 50.0
-
-
-def test_route_carries_the_licence_fields():
-    from fastapi.testclient import TestClient
-    from src.api.main import app
-
-    with TestClient(app) as client:
-        response = client.get(f"/clinics?lat={NAGPUR[0]}&lon={NAGPUR[1]}")
-    assert response.status_code == 200
-    body = response.json()
-    assert body["source"] == geo.SOURCE_BUNDLED
-    assert body["data_snapshot"] == "2026-10-09"
-    assert "ODbL" in body["attribution"]
-    assert body["clinics"][0]["is_dermatology"] is True

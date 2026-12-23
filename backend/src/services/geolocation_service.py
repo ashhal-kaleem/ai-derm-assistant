@@ -1,16 +1,14 @@
-"""Geolocation service: nearby dermatologists, answered from a bundled snapshot
-first and from a live Overpass query only as a second tier.
+"""Geolocation service: nearby dermatologists, Geoapify first and Overpass last.
 
-Tier one is the bundled India snapshot in clinic_dataset: in-process, always
-available, and fast enough that a request never waits on anybody else's server.
+Geoapify is the places source: it covers the whole planet and its answers carry
+their own categories, so a dermatologist is one because the data says so. There
+is no bundled dataset: a snapshot of one country was a ceiling, not a source.
 
-Tier two is OpenStreetMap Overpass, used only for coordinates the snapshot does
-not cover. Overpass is free and public, so it fails in ways that look alike from
-the outside: an instance at capacity answers 502, one with a broken database
-answers 200 with an HTML error page, and one that is simply gone times out. This
-module keeps those apart, because the user-facing message and whether a retry is
-worth it depend on which one happened. A live query never runs for a point the
-bundled data covers, so it can never slow down or break an India request.
+Overpass is the last resort. It is free and public, so it fails in ways that look
+alike from the outside: an instance at capacity answers 502, one with a broken
+database answers 200 with an HTML error page, and one that is simply gone times
+out. This module keeps those apart, because the user-facing message and whether
+a retry is worth it depend on which one happened.
 """
 
 import json
@@ -24,7 +22,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from src.services import clinic_dataset, geoapify_provider
+from src.services import geoapify_provider
 
 logger = logging.getLogger("dermassist.geolocation")
 
@@ -54,15 +52,12 @@ USER_MESSAGES = {
 
 _BUSY_STATUS_CODES = (429, 500, 502, 503, 504)
 
-# Which tier answered, so the page can say where its data came from.
-SOURCE_BUNDLED = "bundled"
+# Which source answered, so the page can say where its data came from.
 SOURCE_GEOAPIFY = "geoapify"
 SOURCE_LIVE = "overpass"
-BUNDLED_ATTRIBUTION = "© OpenStreetMap contributors, ODbL 1.0"
 LIVE_ATTRIBUTION = "© OpenStreetMap contributors, ODbL 1.0"
-# Said when a search worked and simply found nothing. Never a service error:
-# the bundled tier has no service to be down.
-EMPTY_MESSAGE = "No skin doctors in our dataset for this area."
+# Said when every source answered and none of them knows a skin clinic here.
+EMPTY_MESSAGE = "No skin doctors found in this area."
 
 
 # An empty answer at the requested radius is widened before we tell anybody
@@ -77,7 +72,6 @@ class ClinicSearchResult:
     clinics: List[Dict[str, Any]]
     source: str
     attribution: str
-    snapshot: Optional[str] = None
     radius_km: float = 0.0
 
 
@@ -327,78 +321,42 @@ class GeolocationService:
 
     # ------------------------------------------------------------------ public
 
-    def _lookup(self, lat: float, lon: float, radius: float) -> ClinicSearchResult:
-        """One radius, tiers in order: Geoapify, the bundled snapshot, Overpass.
+    def _geoapify(self, lat: float, lon: float, radius: float) -> List[Dict[str, Any]]:
+        """Geoapify's answer at one radius, or an empty list if it cannot answer."""
+        if not geoapify_provider.is_configured():
+            return []
+        try:
+            return geoapify_provider.search(lat, lon, radius, MAX_RESULTS)
+        except geoapify_provider.GeoapifyError as exc:
+            logger.warning("Geoapify unavailable (%s); falling back to Overpass", exc)
+            return []
 
-        Geoapify comes first wherever it is configured, India included: its
-        coverage is better than raw OSM, and the India snapshot is a ceiling of
-        a few thousand mapped facilities. The snapshot is the fallback that
-        answers without a key and without a network.
+    def search(self, lat: float, lon: float, radius_km: float = 25.0) -> ClinicSearchResult:
+        """Geoapify across the widening ladder, then one Overpass attempt.
+
+        The ladder is the requested radius and then 50 km, so a town with nothing
+        nearby still gets an answer. Overpass runs once, at the widest radius,
+        because those queries are slow and the public mirrors are unreliable.
         """
-        covered = clinic_dataset.covers(lat, lon)
-
-        # Inside the bundled coverage the snapshot answers first: Geoapify does
-        # not carry the dermatology categorisation Indian clinics have in OSM,
-        # and answers with hospitals instead. Outside it, Geoapify goes first.
-        if covered:
-            dataset = clinic_dataset.get_dataset()
-            bundled = ClinicSearchResult(
-                clinics=dataset.search(lat, lon, radius, MAX_RESULTS),
-                source=SOURCE_BUNDLED,
-                attribution=dataset.attribution,
-                snapshot=dataset.snapshot,
-            )
-            if bundled.clinics or not geoapify_provider.is_configured():
-                return bundled
-            try:
-                clinics = geoapify_provider.search(lat, lon, radius, MAX_RESULTS)
-                if clinics:
-                    return ClinicSearchResult(
-                        clinics=clinics,
-                        source=SOURCE_GEOAPIFY,
-                        attribution=geoapify_provider.ATTRIBUTION,
-                    )
-            except geoapify_provider.GeoapifyError as exc:
-                logger.warning("Geoapify unavailable (%s); using the bundled answer", exc)
-            return bundled
-
-        if geoapify_provider.is_configured():
-            try:
-                clinics = geoapify_provider.search(lat, lon, radius, MAX_RESULTS)
-                if clinics:
-                    return ClinicSearchResult(
-                        clinics=clinics,
-                        source=SOURCE_GEOAPIFY,
-                        attribution=geoapify_provider.ATTRIBUTION,
-                    )
-            except geoapify_provider.GeoapifyError as exc:
-                logger.warning("Geoapify unavailable (%s); falling back to Overpass", exc)
-
-        # Last tier: Overpass, best effort. It can raise ClinicSearchError.
-        return ClinicSearchResult(
-            clinics=self.search_clinics(lat=lat, lon=lon, radius_km=radius),
-            source=SOURCE_LIVE,
-            attribution=LIVE_ATTRIBUTION,
-        )
-
-    def search(self, lat: float, lon: float, radius_km: float = 10.0) -> ClinicSearchResult:
-        """Search the requested radius, then widen, and say which radius answered."""
         requested = min(max(1.0, float(radius_km)), 50.0)
         radii = [requested] + [step for step in WIDEN_STEPS if step > requested]
-        empty: Optional[ClinicSearchResult] = None
         for radius in radii:
-            result = self._lookup(lat, lon, radius)
-            if result.clinics:
-                result.radius_km = radius
-                return result
-            if empty is None:
-                empty = result
-            if result.source == SOURCE_LIVE:
-                # A live answer is slow and expensive; do not multiply it.
-                empty.radius_km = radius
-                return empty
-        empty.radius_km = radii[-1]
-        return empty
+            clinics = self._geoapify(lat, lon, radius)
+            if clinics:
+                return ClinicSearchResult(
+                    clinics=clinics,
+                    source=SOURCE_GEOAPIFY,
+                    attribution=geoapify_provider.ATTRIBUTION,
+                    radius_km=radius,
+                )
+
+        widest = radii[-1]
+        return ClinicSearchResult(
+            clinics=self.search_clinics(lat=lat, lon=lon, radius_km=widest),
+            source=SOURCE_LIVE,
+            attribution=LIVE_ATTRIBUTION,
+            radius_km=widest,
+        )
 
     def search_clinics(self, lat: float, lon: float, radius_km: float = 10.0) -> List[Dict[str, Any]]:
         """Live Overpass search: up to MAX_RESULTS places, dermatology providers first.

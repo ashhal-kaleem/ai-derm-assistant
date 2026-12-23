@@ -201,17 +201,14 @@ export function render(root) {
     }
   }
 
-  // The ODbL licence requires the attribution to travel with the data, so it
-  // is printed under every result set, with the snapshot date when the answer
-  // came from the bundled file.
+  // The ODbL licence requires the attribution to travel with the data, so it is
+  // printed under every result set, with Geoapify's required follow link.
   function showCredit(body) {
     if (!credit) return;
     const attribution = (body && body.attribution) || "© OpenStreetMap contributors, ODbL 1.0";
     credit.textContent = "";
     let suffix = "";
-    if (body && body.source === "bundled" && body.data_snapshot) {
-      suffix = " — data from " + body.data_snapshot;
-    } else if (body && body.source === "geoapify") {
+    if (body && body.source === "geoapify") {
       suffix = " — live via ";
     } else if (body && body.source === "overpass") {
       suffix = " — live from OpenStreetMap";
@@ -232,7 +229,7 @@ export function render(root) {
   function renderRows(rows, body) {
     list.innerHTML = "";
     if (!rows.length) {
-      const fallback = "No skin doctors in our dataset for this area.";
+      const fallback = "No skin doctors found in this area.";
       const searched = body && typeof body.radius_km === "number" ? body.radius_km : SEARCH_RADIUS_KM;
       const message = (body && body.message) || fallback;
       setStatus(statusEl, message + " Searched up to " + searched + " km.", "err");

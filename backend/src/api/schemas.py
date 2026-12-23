@@ -136,11 +136,9 @@ class ClinicSearchResponse(BaseModel):
     clinics: List[ClinicItem]
     status: str = "ok"
     message: Optional[str] = None
-    # Which tier answered: "bundled" (the snapshot in the repo) or "overpass"
-    # (a live query, only for points the snapshot does not cover).
+    # Which source answered: "geoapify", or "overpass" as the last resort.
     source: Optional[str] = None
-    # The snapshot date and the attribution the ODbL licence requires.
-    data_snapshot: Optional[str] = None
+    # The OSM attribution the licence requires; the page prints it with the data.
     attribution: Optional[str] = None
     # The radius the results actually came from: an empty answer at the
     # requested radius is widened to 25 and then 50 km before giving up.

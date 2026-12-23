@@ -2,9 +2,8 @@
 
 Geoapify is a Places API over OpenStreetMap-derived data with a free plan that
 works in production (3,000 credits a day, one credit per 20 places returned).
-It is used only for coordinates the bundled snapshot does not cover, and only
-when GEOAPIFY_API_KEY is set; with the key unset this module is inert and the
-live tier falls through to Overpass.
+It is the places source for every coordinate, and it is inert when
+GEOAPIFY_API_KEY is unset: the search then falls through to Overpass.
 
 Docs: https://apidocs.geoapify.com/docs/places/
 Request used: GET https://api.geoapify.com/v2/places with

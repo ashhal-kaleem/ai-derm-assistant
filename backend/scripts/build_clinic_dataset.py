@@ -61,6 +61,12 @@ SKIN_SURGERY_RE = re.compile(r"plastic|cosmetic|cosmetolog|reconstructive|aesthe
 GENERAL_PRACTICE_RE = re.compile(
     r"general (practice|physician|medicine)|family (clinic|doctor|practice)|primary (care|health)", re.I
 )
+# A dental practice that also advertises cosmetics is not a dermatologist: the
+# "cosmet" name match pulls in "Al Mairah Dental and Cosmetics Clinic" and
+# "Sherwani Dental Associates". Only a name that also says skin, derma,
+# venereology or trichology survives the dental check.
+DENTAL_RE = re.compile(r"dental|dentist|orthodont|periodont|endodont|prosthodont|\boral\b", re.I)
+SKIN_WORD_RE = re.compile(r"skin|derma|venereolog|tricolog", re.I)
 # "Laser Vision Centre" and "LASIK" are eye centres that happen to say laser;
 # a skin app must not badge them as dermatologists.
 EYE_LASER_RE = re.compile(r"vision|lasik|\beye\b|ophthalm|netra|sight", re.I)
@@ -158,6 +164,7 @@ def main(country: str, path, boundary_path=None):
     out = DATA_DIR / config["out"]
     data = json.loads(Path(path).read_text())
     derm, general = [], []
+    dental_dropped: list = []
     for feature in data["features"]:
         props = feature.get("properties") or {}
         point = centroid(feature["geometry"])
@@ -178,6 +185,13 @@ def main(country: str, path, boundary_path=None):
         named = bool(NAME_RE.search(name)) and kind in {"clinic", "doctor", "doctors", "hospital"}
         if named and not tagged and EYE_LASER_RE.search(name):
             named = False  # an eye or laser-vision centre, not a skin practice
+        if (tagged or named) and DENTAL_RE.search(name) and not SKIN_WORD_RE.search(name):
+            # A dental practice is not a dermatologist, whether it is tagged
+            # dermatology or only says "cosmetics"; a name that also says skin,
+            # derma, venereology or trichology stays. Only rows that would
+            # otherwise have been listed are counted.
+            dental_dropped.append(name)
+            continue
         if tagged or named:
             strong = tagged or bool(STRONG_NAME_RE.search(name))
             derm.append([name, round(lat, 5), round(lon, 5), address(props) or None, kind, 0 if strong else 1])
@@ -216,6 +230,9 @@ def main(country: str, path, boundary_path=None):
     print(f"features in export: {len(data['features'])}")
     print(f"dermatology tier:  {len(derm)}")
     print(f"general tier:      {len(general)}")
+    print(f"dental false +ves dropped from dermatology: {len(dental_dropped)}")
+    for dropped in dental_dropped[:10]:
+        print(f"  - {dropped}")
     print(f"raw json:          {len(raw)/1e6:.2f} MB")
     print(f"gzipped:           {out.stat().st_size/1e6:.2f} MB -> {out}")
 

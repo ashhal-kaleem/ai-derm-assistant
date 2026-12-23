@@ -85,7 +85,7 @@
  },
  "occlusion": {
   "member": "effnetv2_s",
-  "grid": 4
+  "grid": 3
  },
  "validated_test_metrics": {
   "n_test": 1975,

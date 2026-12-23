@@ -33,7 +33,7 @@ Canonical project nouns to eliminate semantic drift, schema naming bugs, and LLM
 - **Image**: Specific photographic record identified by `image_id` (a single lesion can have multiple images).
 - **Diagnosis**: 7 canonical classes (`akiec`, `bcc`, `bkl`, `df`, `mel`, `nv`, `vasc`).
 - **Temperature ($T^*$)**: Scalar parameter for probability calibration.
-- **Occlusion map**: saliency heatmap from masking 4x4 image patches on the EfficientNetV2-S member.
+- **Occlusion map**: saliency heatmap from masking 3x3 image patches on the EfficientNetV2-S member.
 - **v3 ensemble**: production model (ConvNeXt-V2-T, EfficientNetV2-S, EVA02-S) with metadata, T=0.5973, melanoma threshold 0.34.
 
 ---

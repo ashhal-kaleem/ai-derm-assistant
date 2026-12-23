@@ -13,6 +13,7 @@ a retry is worth it depend on which one happened.
 
 import json
 import logging
+import re
 import math
 import threading
 import time
@@ -128,12 +129,24 @@ def calculate_haversine_distance(lat1: float, lon1: float, lat2: float, lon2: fl
     return round(r * c, 2)
 
 
+NOT_SKIN_NAME_RE = re.compile(
+    r"\bdental\b|dentist|\beye\b|ophthalm|homeo|ayurved|physiotherap|veterinar",
+    re.I,
+)
+
+
 def is_dermatology(tags: Dict[str, str]) -> bool:
     """True when OSM tags or the name mark the place as a dermatology / skin provider."""
+    name = (tags.get("name", "") + " " + tags.get("name:en", "")).lower()
+    # A dental centre with a stray dermatology speciality tag is not a
+    # dermatologist; the name wins unless it also says skin/derma.
+    if NOT_SKIN_NAME_RE.search(name) and not any(
+        k in name for k in ("skin", "derma", "cutaneous")
+    ):
+        return False
     speciality = (tags.get("healthcare:speciality", "") + ";" + tags.get("healthcare", "")).lower()
     if "dermatolog" in speciality:
         return True
-    name = (tags.get("name", "") + " " + tags.get("name:en", "")).lower()
     return any(k in name for k in DERM_KEYWORDS)
 
 
@@ -343,6 +356,10 @@ class GeolocationService:
                 continue
             seen.add(key)
 
+            if NOT_SKIN_NAME_RE.search(name) and not any(
+                k in name.lower() for k in ("skin", "derma", "cutaneous")
+            ):
+                continue
             derm = is_dermatology(tags)
             dist = calculate_haversine_distance(lat, lon, float(c_lat), float(c_lon))
             kind = (

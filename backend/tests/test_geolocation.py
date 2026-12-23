@@ -669,3 +669,12 @@ def test_a_sparse_geoapify_answer_is_merged_with_overpass(monkeypatch):
     )
     result = GeolocationService().search(*LONDON, 10)
     assert [c["name"] for c in result.clinics] == ["Gulberg Skin Clinic", "Far Skin Expo"]
+
+
+def test_dental_name_beats_a_dermatology_tag():
+    tags = {"name": "Manji Dental & Healthcare Centre",
+            "healthcare:speciality": "dermatology"}
+    assert geo.is_dermatology(tags) is False
+    tags = {"name": "City Skin and Dental Clinic",
+            "healthcare:speciality": "dermatology"}
+    assert geo.is_dermatology(tags) is True

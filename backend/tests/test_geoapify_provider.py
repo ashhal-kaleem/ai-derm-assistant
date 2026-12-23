@@ -209,3 +209,21 @@ def test_geoapify_skips_the_fill_query_when_dermatology_fills_the_list(monkeypat
     assert len(out) == 12
 
 
+
+
+def test_a_dental_centre_is_never_a_dermatologist(monkeypatch):
+    # Live Lahore result: "Manji Dental & Healthcare Centre" badged
+    # Dermatologist from a stray OSM category. The name wins.
+    monkeypatch.setattr(geoapify, "get_settings", lambda: _Settings())
+
+    def fake_request(categories, lat, lon, radius_m, limit, key):
+        if "dermatology" in categories:
+            return [{"properties": {
+                "name": "Manji Dental & Healthcare Centre", "lat": lat, "lon": lon,
+                "categories": ["healthcare.clinic_or_praxis.dermatology"],
+                "formatted": "16 Sir Aga Khan Road, Lahore, Pakistan",
+            }}]
+        return []
+
+    monkeypatch.setattr(geoapify, "_request", fake_request)
+    assert geoapify.search(31.46, 74.27, 10) == []

@@ -448,7 +448,7 @@ export default function Clinics() {
               const tagText = clinic.is_dermatology ? "Dermatologist" : clinic.category;
               const bits = [];
               if (typeof clinic.distance_km === "number") {
-                bits.push(clinic.distance_km.toFixed(1) + " km");
+                bits.push(clinic.distance_km.toFixed(1) + " km away (straight line)");
               }
               if (clinic.address) bits.push(clinic.address);
               return (

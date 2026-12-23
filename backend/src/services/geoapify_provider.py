@@ -213,12 +213,22 @@ def search(lat: float, lon: float, radius_km: float, limit: int = 12) -> List[Di
     # credits, and no hospital can outrank a skin clinic.
     passes = [dermatology]
     if len(dermatology) < limit:
-        passes.append(_request(FILL_CATEGORIES, lat, lon, radius_m, limit, key))
+        # A wide net, then name-filtered below: at limit=12 the nearest
+        # general clinics fill the page and the skin clinic just past them
+        # never appears, which reads as "nothing near me" in a dense city.
+        passes.append(_request(FILL_CATEGORIES, lat, lon, radius_m, 50, key))
 
     for index, features in enumerate(passes):
         for feature in features:
             clinic = _clinic(feature, lat, lon)
             if not clinic:
+                continue
+            if index == 0 and NOT_SKIN_RE.search(clinic["name"]) and not re.search(
+                r"skin|derma|cutaneous", clinic["name"], re.I
+            ):
+                # A dental centre tagged with a dermatology category in OSM
+                # is not a dermatologist ("Manji Dental & Healthcare Centre"
+                # was the top Lahore result). Name wins over a stray tag.
                 continue
             if index > 0 and not _fill_relevant(clinic["name"]):
                 continue

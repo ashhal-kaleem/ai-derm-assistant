@@ -235,7 +235,24 @@ export default function Clinics() {
               ? "Dermatologists first (" + dermCount + " of " + rows.length + "), then other skin clinics."
               : "Other skin clinics near you. No dermatologist was found in this radius.")
         );
-        setStatus({ text: "", kind: "" });
+        // The API widens the search when the first radius is empty, and the
+        // results can be far outside it. Saying "within 10 km" next to a 30 km
+        // clinic would be a false label, so the page states the radius that
+        // actually answered.
+        const answeredKm = typeof body.radius_km === "number" ? body.radius_km : SEARCH_RADIUS_KM;
+        setStatus(
+          answeredKm > SEARCH_RADIUS_KM
+            ? {
+                text:
+                  "Nothing within " +
+                  SEARCH_RADIUS_KM +
+                  " km, so we searched up to " +
+                  answeredKm +
+                  " km.",
+                kind: "",
+              }
+            : { text: "", kind: "" }
+        );
       } else {
         // An empty list is only a fact about the area when a second source
         // agreed. When the confirming source failed, say so instead of

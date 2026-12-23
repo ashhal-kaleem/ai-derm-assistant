@@ -95,7 +95,8 @@ def _distance_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return round(radius * 2.0 * math.atan2(math.sqrt(a), math.sqrt(1.0 - a)), 2)
 
 
-def _request(categories: str, lat: float, lon: float, radius_m: int, limit: int, key: str) -> List[Dict[str, Any]]:
+def _request(categories: str, lat: float, lon: float, radius_m: int, limit: int, key: str,
+             name: Optional[str] = None) -> List[Dict[str, Any]]:
     params = {
         "categories": categories,
         "filter": f"circle:{lon},{lat},{int(radius_m)}",
@@ -104,6 +105,10 @@ def _request(categories: str, lat: float, lon: float, radius_m: int, limit: int,
         "lang": "en",
         "apiKey": key,
     }
+    if name:
+        # Partial-name match inside the circle: finds the skin clinic whose
+        # OSM category is a plain clinic, which the category passes miss.
+        params["name"] = name
     url = PLACES_URL + "?" + urllib.parse.urlencode(params)
     try:
         try:
@@ -208,35 +213,56 @@ def search(lat: float, lon: float, radius_km: float, limit: int = 12) -> List[Di
     clinics: List[Dict[str, Any]] = []
     seen = set()
 
-    dermatology = _request(DERM_CATEGORIES, lat, lon, radius_m, limit, key)
-    # A full dermatology list needs no fill query: half the requests, half the
-    # credits, and no hospital can outrank a skin clinic.
-    passes = [dermatology]
-    if len(dermatology) < limit:
+    # Pass kinds: "derm" is the dermatology category, "fill" general clinics
+    # name-filtered below, "name" a partial-name search for skin/derma places
+    # whose category is a plain clinic. In Lahore the category passes know
+    # almost nothing (the nearest hit was a dental centre 13 km away) while
+    # OSM names the neighbourhood skin clinics plainly, so the name passes
+    # are what make "near me" true there. They run only while the list is
+    # still thin, to keep the credit cost of a full list at two requests.
+    passes = [("derm", _request(DERM_CATEGORIES, lat, lon, radius_m, limit, key))]
+    if len(passes[0][1]) < limit:
         # A wide net, then name-filtered below: at limit=12 the nearest
         # general clinics fill the page and the skin clinic just past them
         # never appears, which reads as "nothing near me" in a dense city.
-        passes.append(_request(FILL_CATEGORIES, lat, lon, radius_m, 50, key))
+        passes.append(("fill", _request(FILL_CATEGORIES, lat, lon, radius_m, 50, key)))
 
-    for index, features in enumerate(passes):
+    def collect(kind: str, features: List[Dict[str, Any]]) -> None:
         for feature in features:
             clinic = _clinic(feature, lat, lon)
             if not clinic:
                 continue
-            if index == 0 and NOT_SKIN_RE.search(clinic["name"]) and not re.search(
+            if NOT_SKIN_RE.search(clinic["name"]) and not re.search(
                 r"skin|derma|cutaneous", clinic["name"], re.I
             ):
                 # A dental centre tagged with a dermatology category in OSM
                 # is not a dermatologist ("Manji Dental & Healthcare Centre"
                 # was the top Lahore result). Name wins over a stray tag.
                 continue
-            if index > 0 and not _fill_relevant(clinic["name"]):
+            if kind == "fill" and not _fill_relevant(clinic["name"]):
                 continue
+            if kind == "name":
+                if not re.search(r"skin|derma|cutaneous", clinic["name"], re.I):
+                    continue
+                # Ranked with the dermatologists (it is a skin clinic) but
+                # not badged one: only the category may claim that.
+                clinic["category"] = "Skin clinic"
             key_tuple = (clinic["name"].lower(), round(clinic["lat"], 3), round(clinic["lon"], 3))
             if key_tuple in seen:
                 continue
             seen.add(key_tuple)
             clinics.append(clinic)
 
-    clinics.sort(key=lambda c: (not c["is_dermatology"], c["distance_km"]))
+    for kind, features in passes:
+        collect(kind, features)
+    if len(clinics) < 5:
+        for word in ("skin", "derma"):
+            collect("name", _request("healthcare", lat, lon, radius_m, 20, key, name=word))
+            if len(clinics) >= limit:
+                break
+
+    clinics.sort(key=lambda c: (
+        not (c["is_dermatology"] or c["category"] == "Skin clinic"),
+        c["distance_km"],
+    ))
     return clinics[:limit]

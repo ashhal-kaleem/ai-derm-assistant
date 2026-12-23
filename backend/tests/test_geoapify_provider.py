@@ -65,7 +65,9 @@ def _patch(monkeypatch, features_by_call):
 
     def fake_urlopen(url, timeout=None):
         calls.append(url)
-        return _FakeResponse({"type": "FeatureCollection", "features": features_by_call[len(calls) - 1]})
+        idx = len(calls) - 1
+        feats = features_by_call[idx] if idx < len(features_by_call) else []
+        return _FakeResponse({"type": "FeatureCollection", "features": feats})
 
     monkeypatch.setattr(geoapify.urllib.request, "urlopen", fake_urlopen)
     monkeypatch.setattr(geoapify, "get_settings", lambda: _Settings())
@@ -216,7 +218,7 @@ def test_a_dental_centre_is_never_a_dermatologist(monkeypatch):
     # Dermatologist from a stray OSM category. The name wins.
     monkeypatch.setattr(geoapify, "get_settings", lambda: _Settings())
 
-    def fake_request(categories, lat, lon, radius_m, limit, key):
+    def fake_request(categories, lat, lon, radius_m, limit, key, name=None):
         if "dermatology" in categories:
             return [{"properties": {
                 "name": "Manji Dental & Healthcare Centre", "lat": lat, "lon": lon,
@@ -227,3 +229,26 @@ def test_a_dental_centre_is_never_a_dermatologist(monkeypatch):
 
     monkeypatch.setattr(geoapify, "_request", fake_request)
     assert geoapify.search(31.46, 74.27, 10) == []
+
+
+def test_name_pass_finds_skin_clinic_the_categories_miss(monkeypatch):
+    # Lahore: category passes know almost nothing; OSM names the skin
+    # clinics plainly. The name pass must surface them, ranked with the
+    # dermatologists but badged "Skin clinic", not "Dermatologist".
+    monkeypatch.setattr(geoapify, "get_settings", lambda: _Settings())
+
+    def fake_request(categories, lat, lon, radius_m, limit, key, name=None):
+        if name == "skin":
+            return [{"properties": {
+                "name": "Cavalry Institute of Skin Disorders",
+                "lat": lat + 0.01, "lon": lon,
+                "categories": ["healthcare.clinic_or_praxis"],
+                "formatted": "Lahore, Pakistan",
+            }}]
+        return []
+
+    monkeypatch.setattr(geoapify, "_request", fake_request)
+    out = geoapify.search(31.5056, 74.3460, 10)
+    assert [c["name"] for c in out] == ["Cavalry Institute of Skin Disorders"]
+    assert out[0]["is_dermatology"] is False
+    assert out[0]["category"] == "Skin clinic"

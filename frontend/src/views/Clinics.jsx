@@ -197,7 +197,7 @@ export default function Clinics() {
     [result, mapSize]
   );
 
-  async function search(lat, lon, originNote = "") {
+  async function search(lat, lon, originNote = "", attempt = 0) {
     const seq = ++searchSeq.current;
     if (abortRef.current) abortRef.current.abort();
     const controller = new AbortController();
@@ -216,6 +216,14 @@ export default function Clinics() {
           kind: "err",
         });
         return;
+      }
+      // The map service being busy for a moment should not be the final
+      // answer: one quiet retry after a few seconds, then whatever stands.
+      if (body && body.status === "unconfirmed" && attempt === 0) {
+        setStatus({ text: "The map service is busy — retrying once…", kind: "busy" });
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+        if (seq !== searchSeq.current) return;
+        return search(lat, lon, originNote, 1);
       }
       const rows = (body && body.clinics) || [];
       setResult({ body, rows, origin: { lat, lon } });

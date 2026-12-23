@@ -212,6 +212,8 @@ class GeolocationService:
     # i.e. their database is missing, so they can never answer.
     OVERPASS_URLS = (
         "https://overpass-api.de/api/interpreter",
+        "https://overpass.kumi.systems/api/interpreter",
+        "https://overpass.nchc.org.tw/api/interpreter",
         "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
     )
 
@@ -424,6 +426,27 @@ class GeolocationService:
             logger.warning("Overpass could not answer (%s): %s", exc.reason, exc)
             return [], exc.reason
 
+    def _live_ladder(self, lat: float, lon: float, radii: List[float]) -> Tuple[List[Dict[str, Any]], Optional[str], float]:
+        """Overpass from the neighbourhood radius outward.
+
+        Asking a busy public instance for 50 km first is the heaviest query
+        and the likeliest to be refused; 10 km answers far more often, and a
+        thin answer widens. Returns places, failure reason, radius used.
+        """
+        best: List[Dict[str, Any]] = []
+        failure: Optional[str] = None
+        used = radii[-1]
+        for radius in radii:
+            places, failure = self._live(lat, lon, radius)
+            if places:
+                best, used = places, radius
+                if len(places) >= MIN_RESULTS_BEFORE_WIDENING:
+                    return best, None, used
+            elif best:
+                # A wider query failed but the neighbourhood answer stands.
+                return best, None, used
+        return best, failure, used
+
     def search(self, lat: float, lon: float, radius_km: float = 25.0) -> ClinicSearchResult:
         """Two sources everywhere, and an empty answer is never final.
 
@@ -450,13 +473,13 @@ class GeolocationService:
         india = in_india(lat, lon)
 
         if india:
-            live, live_failure = self._live(lat, lon, widest)
+            live, live_failure, live_radius = self._live_ladder(lat, lon, radii)
             if live:
                 return ClinicSearchResult(
                     clinics=live,
                     source=SOURCE_LIVE,
                     attribution=LIVE_ATTRIBUTION,
-                    radius_km=widest,
+                    radius_km=live_radius,
                 )
             geo = self._geoapify_ladder(lat, lon, radii)
             if geo and geo.clinics:
@@ -495,7 +518,7 @@ class GeolocationService:
         # Lahore it knows two clinics 21 km away while OpenStreetMap knows
         # the neighbourhood ones. Ask the live tier too and merge, nearest
         # dermatologists first, instead of letting the thin list stand.
-        live, live_failure = self._live(lat, lon, widest)
+        live, live_failure, live_radius = self._live_ladder(lat, lon, radii)
         if live:
             merged = {}
             for clinic in (geo.clinics if geo else []) + live:
@@ -504,13 +527,16 @@ class GeolocationService:
                 merged.setdefault(key, clinic)
             clinics = sorted(
                 merged.values(),
-                key=lambda c: (not c["is_dermatology"], c["distance_km"]),
+                key=lambda c: (
+                    not (c["is_dermatology"] or c.get("category") == "Skin clinic"),
+                    c["distance_km"],
+                ),
             )[:MAX_RESULTS]
             return ClinicSearchResult(
                 clinics=clinics,
                 source=SOURCE_GEOAPIFY if geo and geo.clinics else SOURCE_LIVE,
                 attribution=geoapify_provider.ATTRIBUTION if geo and geo.clinics else LIVE_ATTRIBUTION,
-                radius_km=widest,
+                radius_km=max(live_radius, geo.radius_km if geo else 0),
             )
         if geo and geo.clinics:
             return geo

@@ -314,7 +314,7 @@ def test_an_empty_geoapify_answer_is_confirmed_against_overpass(monkeypatch):
 
     monkeypatch.setattr(GeolocationService, "search_clinics", live_tier)
     result = GeolocationService().search(*BERLIN, 25)
-    assert asked == [50.0], "an empty Geoapify answer must be confirmed at the widest radius"
+    assert asked == [25.0, 50.0], "confirmation climbs to the widest radius, neighbourhood first"
     assert result.clinics == []
     assert result.source == geo.SOURCE_GEOAPIFY
     assert result.radius_km == 50.0

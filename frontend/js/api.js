@@ -130,12 +130,33 @@ export async function predict(file, options = {}) {
   return response.json();
 }
 
-export async function report(prediction) {
+// Turns the scan preview into a small JPEG data URL for the PDF report. The
+// report embeds a 180 px thumbnail, so anything larger only makes the upload
+// heavier. Resolves to null when the photo cannot be read: a report without a
+// photo is still worth generating.
+export function photoDataUrl(src, maxSide = 720, quality = 0.82) {
+  if (!src) return Promise.resolve(null);
+  if (typeof createImageBitmap !== "function") return Promise.resolve(null);
+  return fetch(src)
+    .then((response) => response.blob())
+    .then((blob) => createImageBitmap(blob, { imageOrientation: "from-image" }))
+    .then((bitmap) => {
+      const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL("image/jpeg", quality);
+    })
+    .catch(() => null);
+}
+
+export async function report(prediction, photo) {
   assertConfigured();
   const response = await fetch(BASE + "/report", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ prediction, history: [] }),
+    body: JSON.stringify({ prediction, history: [], image_b64: photo || null }),
   });
   if (!response.ok) {
     const err = await readError(response);

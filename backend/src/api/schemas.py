@@ -75,6 +75,9 @@ class FeedbackResponse(BaseModel):
 class PDFReportRequest(BaseModel):
     prediction: Dict[str, Any]
     history: Optional[List[Dict[str, Any]]] = None
+    # The submitted photo, downscaled by the client. Optional: a report is still
+    # generated without it, just with the heatmap alone.
+    image_b64: Optional[str] = None
 
 
 class PDFReportResponse(BaseModel):

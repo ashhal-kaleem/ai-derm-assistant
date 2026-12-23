@@ -1,5 +1,5 @@
 // Result: render the prediction the scan view handed over.
-import { report } from "../api.js";
+import { photoDataUrl, report } from "../api.js";
 import { getScan } from "../state.js";
 import { navigate } from "../router.js";
 import { ABSTAIN, CLASS_MEANING, CLASS_PLAIN, TIER, setStatus, surety } from "../ui.js";
@@ -80,7 +80,7 @@ export function render(root) {
     event.preventDefault();
     setStatus(statusEl, "Preparing the report…", "busy");
     try {
-      const body = await report(result);
+      const body = await report(result, await photoDataUrl(scan.photo));
       const bytes = atob(body.pdf_b64);
       const buffer = new Uint8Array(bytes.length);
       for (let i = 0; i < bytes.length; i += 1) buffer[i] = bytes.charCodeAt(i);

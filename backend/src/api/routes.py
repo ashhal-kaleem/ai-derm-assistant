@@ -378,6 +378,7 @@ def generate_pdf_report(
         pdf_b64 = report_service.generate_pdf_base64(
             prediction=payload.prediction,
             history=payload.history,
+            original_image_b64=payload.image_b64,
         )
         return PDFReportResponse(pdf_b64=pdf_b64)
     except Exception:

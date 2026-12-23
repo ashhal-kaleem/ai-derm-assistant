@@ -7,6 +7,7 @@ import { reveal } from "../motion.js";
 // widens to 25, then 50 km when that finds too little, and says which radius
 // answered. There is no radius control, because every card already shows its
 // own distance and the only thing worth choosing here is the place.
+// The API allows 50 km, and that is what the page asks for: one radius, no ladder.
 const SEARCH_RADIUS_KM = 50;
 
 // Map geometry. Tiles come straight from OpenStreetMap: no key, no third-party

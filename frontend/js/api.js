@@ -15,6 +15,23 @@ export class ApiError extends Error {
   }
 }
 
+// A request that never reaches the server throws a bare TypeError ("Failed to
+// fetch"), which is a browser message, not something to show a patient. Turn it
+// into the same kind of ApiError every other failure produces. An abort keeps
+// its own identity so the scan view can print its own wording.
+async function request(url, init) {
+  try {
+    return await fetch(url, init);
+  } catch (err) {
+    if (err && err.name === "AbortError") throw err;
+    throw new ApiError(
+      "Could not reach the server. Check your connection and try again.",
+      0,
+      "network"
+    );
+  }
+}
+
 function assertConfigured() {
   if (!BASE || BASE.indexOf("__API_BASE_URL__") !== -1) {
     throw new ApiError(
@@ -122,7 +139,7 @@ export async function predict(file, options = {}, signal) {
   if (site) form.append("anatomical_site", site);
   if (options.familyHistory === true) form.append("history_of_melanoma", "true");
 
-  const response = await fetch(BASE + "/predict", { method: "POST", body: form, signal });
+  const response = await request(BASE + "/predict", { method: "POST", body: form, signal });
   if (!response.ok) {
     const err = await readError(response);
     throw friendlyError(response, err.message);
@@ -153,7 +170,7 @@ export function photoDataUrl(src, maxSide = 720, quality = 0.82) {
 
 export async function report(prediction, photo) {
   assertConfigured();
-  const response = await fetch(BASE + "/report", {
+  const response = await request(BASE + "/report", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ prediction, history: [], image_b64: photo || null }),
@@ -167,7 +184,7 @@ export async function report(prediction, photo) {
 
 export async function geocode(query) {
   assertConfigured();
-  const response = await fetch(BASE + "/geocode?q=" + encodeURIComponent(query));
+  const response = await request(BASE + "/geocode?q=" + encodeURIComponent(query));
   if (!response.ok) {
     let body = null;
     try {
@@ -186,7 +203,7 @@ export async function clinics(lat, lon, radiusKm) {
   assertConfigured();
   let query = "?lat=" + encodeURIComponent(lat) + "&lon=" + encodeURIComponent(lon);
   if (radiusKm) query += "&radius_km=" + encodeURIComponent(radiusKm);
-  const response = await fetch(BASE + "/clinics" + query);
+  const response = await request(BASE + "/clinics" + query);
   if (!response.ok) {
     // A map outage comes back as 503 with the reason in the body. Read it, so the
     // page can say "busy" or "broken" instead of a generic failure.

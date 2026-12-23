@@ -359,7 +359,7 @@ def test_genuinely_empty_area_reports_the_widest_radius():
     assert result.radius_km == 50.0
 
 
-def test_route_reports_the_radius_it_used():
+def test_route_defaults_to_25_km_and_reports_it():
     from fastapi.testclient import TestClient
     from src.api.main import app
 
@@ -369,6 +369,12 @@ def test_route_reports_the_radius_it_used():
     body = response.json()
     assert body["radius_km"] == 25.0
     assert body["clinics"]
+
+
+def test_a_25_km_request_widens_to_50_when_empty():
+    result = GeolocationService().search(26.0, 71.0, 25)
+    assert result.clinics == []
+    assert result.radius_km == 50.0
 
 
 def test_empty_bundled_answer_is_a_real_answer():

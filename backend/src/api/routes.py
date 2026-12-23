@@ -460,7 +460,7 @@ def get_lesion_timeline(
 def find_nearby_clinics(
     lat: float = Query(..., description="User latitude"),
     lon: float = Query(..., description="User longitude"),
-    radius_km: float = Query(10.0, le=50.0, description="Search radius in kilometers (max 50)"),
+    radius_km: float = Query(25.0, le=50.0, description="Search radius in kilometers (default 25, max 50)"),
     geo_service: GeolocationService = Depends(get_geolocation_service),
 ):
     """

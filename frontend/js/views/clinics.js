@@ -5,8 +5,11 @@ import { setStatus } from "../ui.js";
 
 export const className = "clin-grid";
 
-// The API caps the radius at 50 km, so these are the steps we offer.
-const RADIUS_STEPS = [10, 25, 50];
+// Start at 25 km: 10 km mostly returns nothing in India, and every card already
+// shows its own distance. 50 km is the "show more" step when the result cap is
+// hit, not the way to get results at all.
+const RADIUS_STEPS = [25, 50];
+const RESULT_CAP = 12;
 
 // Map geometry. Tiles come straight from OpenStreetMap, the same service the
 // page used before: no key, no third-party script, and every clinic gets a pin.
@@ -238,7 +241,7 @@ export function render(root) {
       const searched = body && typeof body.radius_km === "number" ? body.radius_km : km;
       const message = (body && body.message) || fallback;
       setStatus(statusEl, message + " Searched up to " + searched + " km.", "err");
-      widen.classList.toggle("hidden", radiusIndex >= RADIUS_STEPS.length - 1);
+      widen.classList.add("hidden");
       return;
     }
     showCredit(body);
@@ -295,6 +298,11 @@ export function render(root) {
       card.dataset.pin = String(index + 1);
       list.appendChild(card);
     });
+    // The radius control is a "show more" for a full list, nothing else.
+    widen.classList.toggle(
+      "hidden",
+      rows.length < RESULT_CAP || radiusIndex >= RADIUS_STEPS.length - 1
+    );
     setStatus(statusEl, "", "");
     reveal(root);
   }

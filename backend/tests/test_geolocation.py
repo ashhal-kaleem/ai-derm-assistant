@@ -391,11 +391,12 @@ def test_a_point_outside_both_snapshots_never_touches_them(monkeypatch):
 
 
 def test_the_border_decides_which_bundle_covers_a_point():
-    """Pakistan ships the only bundle, so Lahore resolves and Amritsar, across
-    the border, does not: the outline decides, not a rectangle that would also
-    claim half of India."""
+    """India and Pakistan each ship a bundle, and the outline inside the bundle
+    decides, not the coarse rectangle: Amritsar is in India, Lahore is in
+    Pakistan, and London has no bundle at all."""
     from src.services import clinic_dataset
 
     assert clinic_dataset.for_point(31.5204, 74.3587).country == "pk"   # Lahore
-    assert clinic_dataset.for_point(31.6340, 74.8723) is None           # Amritsar
+    assert clinic_dataset.for_point(31.6340, 74.8723).country == "in"   # Amritsar
+    assert clinic_dataset.for_point(21.1498134, 79.0820556).country == "in"  # Nagpur
     assert clinic_dataset.for_point(51.5074, -0.1278) is None           # London

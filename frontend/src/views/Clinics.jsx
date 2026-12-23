@@ -197,7 +197,7 @@ export default function Clinics() {
     [result, mapSize]
   );
 
-  async function search(lat, lon) {
+  async function search(lat, lon, originNote = "") {
     const seq = ++searchSeq.current;
     if (abortRef.current) abortRef.current.abort();
     const controller = new AbortController();
@@ -222,9 +222,10 @@ export default function Clinics() {
       if (rows.length) {
         const dermCount = rows.filter((c) => c.is_dermatology).length;
         setSub(
-          dermCount
-            ? "Dermatologists first (" + dermCount + " of " + rows.length + "), then other skin clinics."
-            : "Other skin clinics near you. No dermatologist was found in this radius."
+          originNote +
+            (dermCount
+              ? "Dermatologists first (" + dermCount + " of " + rows.length + "), then other skin clinics."
+              : "Other skin clinics near you. No dermatologist was found in this radius.")
         );
         setStatus({ text: "", kind: "" });
       } else {
@@ -271,8 +272,7 @@ export default function Clinics() {
     try {
       const found = await geocode(query, controller.signal);
       if (seq !== searchSeq.current) return;
-      setSub("Skin doctors near " + found.label + ".");
-      await search(found.lat, found.lon);
+      await search(found.lat, found.lon, "Near " + found.label + ". ");
     } catch (err) {
       if (seq !== searchSeq.current || (err && err.name === "AbortError")) return;
       setStatus({ text: err.message || "Could not find that place.", kind: "err" });
@@ -294,8 +294,17 @@ export default function Clinics() {
 
     navigator.geolocation.getCurrentPosition(
       (position) => {
-        const { latitude, longitude } = position.coords;
-        search(latitude, longitude);
+        const { latitude, longitude, accuracy } = position.coords;
+        // A coarse fix (desktop IP location can be a whole city off) must
+        // say so: distances are measured from wherever the browser thinks
+        // the visitor is, and a silent ±20 km fix reads as "wrong clinics".
+        const note =
+          typeof accuracy === "number" && accuracy > 2000
+            ? "Your browser's location is approximate (±" +
+              Math.round(accuracy / 100) / 10 +
+              " km), so distances may be off — type your area above for an exact centre. "
+            : "";
+        search(latitude, longitude, note);
       },
       () => {
         setLoading(false);
@@ -306,7 +315,7 @@ export default function Clinics() {
         });
         if (placeInputRef.current) placeInputRef.current.focus();
       },
-      { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 }
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
     );
   }
 

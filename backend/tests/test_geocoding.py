@@ -184,3 +184,18 @@ def test_geocode_explicit_country_filters_candidates(monkeypatch):
     assert result == {"lat": 28.6139, "lon": 77.2090, "label": "Delhi, India"}
     assert "bias=countrycode%3Ain" in seen["url"]
     assert "text=Delhi&" in seen["url"]
+
+
+def test_geocode_label_keeps_the_typed_area(monkeypatch):
+    # Area-specific search: "DHA Karachi" must read back as the area, not
+    # collapse to the city, so the visitor can see where the search centred.
+    _with_geoapify_key(monkeypatch)
+    _patch(monkeypatch, {"features": [{"properties": {
+        "lat": 24.7794138, "lon": 67.086426, "name": "Defence Housing Authority",
+        "city": "Karachi", "country": "Pakistan", "country_code": "pk",
+        "formatted": "Defence Housing Authority, Karachi, Pakistan",
+        "rank": {"popularity": 6.0, "importance": 0.6},
+    }}]})
+    result = geocoding.geocode("DHA Karachi")
+    assert result["label"] == "Defence Housing Authority, Karachi, Pakistan"
+    assert result["lat"] == 24.7794138

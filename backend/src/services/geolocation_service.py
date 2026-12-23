@@ -94,6 +94,9 @@ EMPTY_MESSAGE = "No skin doctors found in this area."
 # An empty answer at the requested radius is widened before we tell anybody
 # there is nothing: a town with no record at 10 km often has one at 25.
 WIDEN_STEPS = (25.0, 50.0)
+# A neighbourhood-radius answer with fewer clinics than this is widened for a
+# fuller list; the near clinics still sort first by distance.
+MIN_RESULTS_BEFORE_WIDENING = 5
 
 
 @dataclass
@@ -371,19 +374,24 @@ class GeolocationService:
         """
         if not geoapify_provider.is_configured():
             return None
+        best = None
         for radius in radii:
             try:
                 clinics = geoapify_provider.search(lat, lon, radius, MAX_RESULTS)
             except geoapify_provider.GeoapifyError as exc:
                 logger.warning("Geoapify failed at %s km (%s): %s", radius, exc.reason, exc)
-                return None
+                return best
             if clinics:
-                return ClinicSearchResult(
+                best = ClinicSearchResult(
                     clinics=clinics,
                     source=SOURCE_GEOAPIFY,
                     attribution=geoapify_provider.ATTRIBUTION,
                     radius_km=radius,
                 )
+                if len(clinics) >= MIN_RESULTS_BEFORE_WIDENING:
+                    return best
+        if best is not None:
+            return best
         return ClinicSearchResult(
             clinics=[],
             source=SOURCE_GEOAPIFY,

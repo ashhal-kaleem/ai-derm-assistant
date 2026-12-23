@@ -623,3 +623,29 @@ def test_route_marks_a_snapshot_answer(monkeypatch):
     assert body["data_snapshot"] == "2026-10-09"
     assert body["status"] == "ok"
     assert len(body["clinics"]) >= 5
+
+
+def test_a_sparse_neighbourhood_answer_is_widened(monkeypatch):
+    # Area-specific search starts at 10 km; two clinics there is a thin list,
+    # so the ladder widens and the fuller 25 km answer is returned.
+    _with_geoapify(monkeypatch, {
+        10.0: [_clinic("Near A", *LONDON, 1.0), _clinic("Near B", *LONDON, 2.0)],
+        25.0: [_clinic(f"Clinic {i}", *LONDON, float(i)) for i in range(6)],
+    })
+    result = GeolocationService().search(*LONDON, 10)
+    assert result.radius_km == 25.0
+    assert len(result.clinics) == 6
+
+
+def test_a_full_neighbourhood_answer_is_not_widened(monkeypatch):
+    asked = []
+
+    def fake_search(lat, lon, radius, limit):
+        asked.append(radius)
+        return [_clinic(f"Clinic {i}", *LONDON, float(i)) for i in range(6)]
+
+    monkeypatch.setattr(geoapify, "get_settings", lambda: _Key())
+    monkeypatch.setattr(geoapify, "search", fake_search)
+    result = GeolocationService().search(*LONDON, 10)
+    assert asked == [10.0]
+    assert result.radius_km == 10.0

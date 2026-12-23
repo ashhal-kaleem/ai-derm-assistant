@@ -2,10 +2,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { clinics, geocode } from "../api.js";
 import { reveal } from "../motion.js";
 
-// One radius, chosen for the user: 25 km, widened to 50 by the API when it finds
-// nothing. There is no radius control, because every card already shows its own
-// distance and the only thing worth choosing here is the place.
-const SEARCH_RADIUS_KM = 25;
+// One radius, chosen for the user: 10 km around the shared location or the
+// typed area, so the list is the visitor's own neighbourhood first. The API
+// widens to 25, then 50 km when that finds too little, and says which radius
+// answered. There is no radius control, because every card already shows its
+// own distance and the only thing worth choosing here is the place.
+const SEARCH_RADIUS_KM = 10;
 
 // Map geometry. Tiles come straight from OpenStreetMap: no key, no third-party
 // script, and every clinic gets a pin.
@@ -256,7 +258,7 @@ export default function Clinics() {
     event.preventDefault();
     const query = place.trim();
     if (query.length < 2) {
-      setStatus({ text: "Type a town or area, for example Nagpur.", kind: "err" });
+      setStatus({ text: "Type your area, for example Gulberg, Lahore.", kind: "err" });
       return;
     }
     const seq = ++searchSeq.current;
@@ -336,7 +338,7 @@ export default function Clinics() {
             ref={placeInputRef}
             type="search"
             name="q"
-            placeholder="Or type a town or area"
+            placeholder="Or type your area — e.g. Gulberg, Lahore"
             aria-label="Town or area"
             value={place}
             onChange={(event) => setPlace(event.target.value)}

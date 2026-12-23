@@ -67,7 +67,9 @@ def _pick(candidates, text):
         if matching:
             pool = matching
     base = _base_name(text)
-    exact = [c for c in pool if (c.get("name") or "").strip().lower() == base]
+    exact = [c for c in pool
+             if base in {(c.get("name") or "").strip().lower(),
+                         (c.get("alt_name") or "").strip().lower()}]
     if exact:
         best = max(exact, key=lambda c: (c.get("popularity") or 0, c.get("importance") or 0))
         first = pool[0]
@@ -115,24 +117,24 @@ def _geocode_geoapify(text: str, api_key: str) -> Optional[dict]:
         candidates.append({
             "props": props,
             "name": props.get("city") or props.get("name"),
+            "alt_name": props.get("name"),
             "country_code": (props.get("country_code") or "").lower() or None,
             "popularity": rank.get("popularity"),
             "importance": rank.get("importance"),
         })
     props = _pick(candidates, text)["props"]
     try:
-        label = (
-            props.get("city")
-            or props.get("name")
-            or (props.get("formatted") or text).split(",")[0].strip()
-            or text
-        )
-        country = props.get("country") or (
-            (props.get("formatted") or "").rsplit(",", 1)[-1].strip()
-            if "," in (props.get("formatted") or "") else ""
-        )
-        if country and country.lower() not in label.lower():
-            label = f"{label}, {country}"
+        # Area first: a typed neighbourhood must read back as that
+        # neighbourhood ("Defence Housing Authority, Karachi, Pakistan"),
+        # not collapse to the city, or the visitor cannot tell whether the
+        # search centred on their area at all.
+        formatted_parts = [part.strip() for part in (props.get("formatted") or "").split(",") if part.strip()]
+        area = props.get("name") or props.get("address_line1") or (formatted_parts[0] if formatted_parts else "")
+        label_parts = []
+        for part in (area, props.get("city"), props.get("country") or (formatted_parts[-1] if len(formatted_parts) > 1 else "")):
+            if part and part.lower() not in {existing.lower() for existing in label_parts}:
+                label_parts.append(part)
+        label = ", ".join(label_parts) or text
         return {"lat": float(props["lat"]), "lon": float(props["lon"]), "label": label}
     except (KeyError, TypeError, ValueError) as exc:
         raise GeocodeError("geocoder returned an unusable result") from exc

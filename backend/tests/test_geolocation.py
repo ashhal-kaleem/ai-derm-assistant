@@ -159,7 +159,7 @@ def test_query_retries_the_primary_then_moves_on(monkeypatch):
     monkeypatch.setattr(svc, "_post", fake_post)
     monkeypatch.setattr(geo.time, "sleep", lambda seconds: None)
     assert svc._query("query") == {"elements": []}
-    assert calls == ["https://primary", "https://primary", "https://second"]
+    assert calls == ["https://primary"] * geo.PRIMARY_ATTEMPTS + ["https://second"]
 
 
 def test_every_mirror_busy_reports_busy(monkeypatch):

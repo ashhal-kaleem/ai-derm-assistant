@@ -121,14 +121,23 @@ export function render(root) {
     drop.classList.add("analyzing");
     const stopProgress = startProgress(progressBar);
 
+    // A request that never comes back would leave the page saying "Analysing"
+    // forever, so give up after 45 s and hand the button back.
+    const controller = new AbortController();
+    const giveUp = setTimeout(() => controller.abort(), 45000);
+
     try {
       const file = selected.size > MAX_BYTES ? await downscale(selected) : selected;
-      const result = await predict(file, {
-        age,
-        sex: segmentValue(root, "sex").toLowerCase(),
-        site: siteSelect.value,
-        familyHistory: segmentValue(root, "family") === "Yes",
-      });
+      const result = await predict(
+        file,
+        {
+          age,
+          sex: segmentValue(root, "sex").toLowerCase(),
+          site: siteSelect.value,
+          familyHistory: segmentValue(root, "family") === "Yes",
+        },
+        controller.signal
+      );
 
       setScan({ result, photo: previewUrl });
       navigate("/result");
@@ -136,7 +145,14 @@ export function render(root) {
       stopProgress();
       drop.classList.remove("analyzing");
       analyzeBtn.disabled = false;
-      setStatus(statusEl, err.message || "Something went wrong.", "err");
+      const timedOut = err && err.name === "AbortError";
+      setStatus(
+        statusEl,
+        timedOut ? "The scan took too long. Please try again." : err.message || "Something went wrong.",
+        "err"
+      );
+    } finally {
+      clearTimeout(giveUp);
     }
   });
 

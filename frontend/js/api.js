@@ -110,7 +110,7 @@ export function downscale(file, maxSide = 1600, quality = 0.9) {
     .catch(() => file);
 }
 
-export async function predict(file, options = {}) {
+export async function predict(file, options = {}, signal) {
   assertConfigured();
 
   const form = new FormData();
@@ -122,7 +122,7 @@ export async function predict(file, options = {}) {
   if (site) form.append("anatomical_site", site);
   if (options.familyHistory === true) form.append("history_of_melanoma", "true");
 
-  const response = await fetch(BASE + "/predict", { method: "POST", body: form });
+  const response = await fetch(BASE + "/predict", { method: "POST", body: form, signal });
   if (!response.ok) {
     const err = await readError(response);
     throw friendlyError(response, err.message);

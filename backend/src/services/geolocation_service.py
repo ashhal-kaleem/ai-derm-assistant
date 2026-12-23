@@ -219,17 +219,18 @@ class GeolocationService:
 
     # Only global instances: a regional mirror (overpass.osm.ch) answers 200 with
     # zero elements for India, which is indistinguishable from a real empty answer.
-    # kumi.systems and private.coffee were dropped on 2026-12-23: both answer 200
-    # with "runtime error: open64: 2 No such file or directory /opt/osm/db//osm3s_osm_base",
-    # i.e. their database is missing, so they can never answer.
-    # Order matters under the deadline: mail.ru measured 7 s when the
-    # primary was at capacity; the others are last resorts that only get
-    # whatever time is left.
+    # Three mirrors are gone, measured again on 2026-12-23: kumi.systems answers
+    # 200 with an HTML error page ("runtime error: open64: 2 No such file or
+    # directory /opt/osm/db//osm3s_osm_base", its database is missing),
+    # nchc.org.tw no longer resolves in DNS, and private.coffee failed the same
+    # way as kumi.systems. A dead mirror can only cost a timeout, so none of them
+    # is listed: what is left is the primary and one global mirror.
+    # Order matters under the deadline: mail.ru measured 7-11 s when the
+    # primary was at capacity, so it is the only fallback and gets whatever
+    # time is left.
     OVERPASS_URLS = (
         "https://overpass-api.de/api/interpreter",
         "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
-        "https://overpass.kumi.systems/api/interpreter",
-        "https://overpass.nchc.org.tw/api/interpreter",
     )
 
     def __init__(self) -> None:

@@ -555,6 +555,12 @@ class GeolocationService:
         treats them differently.
         """
         if not geoapify_provider.is_configured():
+            # Not an exception: the caller falls through to the live tier. It is
+            # logged, because a deployment missing GEOAPIFY_API_KEY used to look
+            # exactly like an area with no clinics anywhere in the world.
+            logger.warning(
+                "Geoapify is not configured (GEOAPIFY_API_KEY unset), so the worldwide clinic tier is skipped"
+            )
             return None
         best = None
         answered_empty = False

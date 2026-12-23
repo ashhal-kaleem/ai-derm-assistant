@@ -69,9 +69,9 @@ class HistoryService:
         if heatmap_bytes:
             heatmap_url = self.client.upload_media(
                 file_bytes=heatmap_bytes,
-                file_name=f"{record.id}_heatmap.png",
+                file_name=f"{record.id}_heatmap.jpg",
                 bucket="scans",
-                content_type="image/png",
+                content_type="image/jpeg",
                 user_jwt=user_jwt,
             )
             record.heatmap_url = heatmap_url  # None is fine — nullable column

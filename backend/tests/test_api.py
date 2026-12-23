@@ -32,7 +32,7 @@ def test_predict_endpoint_valid_image():
     assert "confidence" in data
     assert len(data["probabilities"]) == 7
     assert len(data["all_probs"]) == 7
-    assert data["heatmap_b64"].startswith("data:image/png;base64,")
+    assert data["heatmap_b64"].startswith("data:image/jpeg;base64,")
     for legacy in ("top_class", "saliency_heatmap_base64", "calibrated_confidence"):
         assert legacy not in data
     # The response must say which model served it, so compact mode can be told

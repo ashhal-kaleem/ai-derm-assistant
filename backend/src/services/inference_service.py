@@ -8,7 +8,7 @@ from PIL import Image
 from src.domain.calibration import apply_temperature_scaling
 from src.infrastructure.explainability import (
     generate_occlusion_overlay,
-    image_to_png_bytes,
+    image_to_jpeg_bytes,
 )
 from src.infrastructure.ensemble_engine import V3EnsembleEngine
 from src.domain.models import (
@@ -130,7 +130,7 @@ class InferenceService:
             else self.engine.occlusion_map(image, metadata, top_idx)
         )
         overlay_rgb = generate_occlusion_overlay(rgb_array, activation_map)
-        heatmap_png = image_to_png_bytes(overlay_rgb)
+        heatmap_png = image_to_jpeg_bytes(overlay_rgb)
         
         return PredictionResult(
             top_class=top_prob.code,

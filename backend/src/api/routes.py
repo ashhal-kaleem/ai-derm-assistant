@@ -325,7 +325,7 @@ async def predict_lesion(
         risk_label=v2_risk_label,
         all_probs=all_probs,
         uncertainty=v2_uncertainty,
-        heatmap_b64=f"data:image/png;base64,{heatmap_b64}" if heatmap_b64 else None,
+        heatmap_b64=f"data:image/jpeg;base64,{heatmap_b64}" if heatmap_b64 else None,
         llm_explanation=clinical_summary,
         is_actionable=prediction.is_actionable,
         abstention_reason=prediction.abstention_reason,

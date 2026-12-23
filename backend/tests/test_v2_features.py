@@ -28,7 +28,7 @@ def test_predict_prd_v2_contract():
     assert len(data["all_probs"]) == 7
     assert data["uncertainty"] in ("low", "medium", "high")
     assert data["heatmap_b64"] is not None
-    assert "data:image/png;base64," in data["heatmap_b64"]
+    assert "data:image/jpeg;base64," in data["heatmap_b64"]
     assert data["llm_explanation"] is not None
 
 

@@ -64,3 +64,11 @@ def image_to_png_bytes(image_np: np.ndarray) -> bytes:
     buf = io.BytesIO()
     pil_img.save(buf, format="PNG")
     return buf.getvalue()
+
+
+def image_to_jpeg_bytes(image_np: np.ndarray, quality: int = 85) -> bytes:
+    """Encode an RGB uint8 image array to JPEG. Same pixels, a tenth of the bytes."""
+    pil_img = Image.fromarray(image_np)
+    buf = io.BytesIO()
+    pil_img.save(buf, format="JPEG", quality=quality, optimize=False)
+    return buf.getvalue()

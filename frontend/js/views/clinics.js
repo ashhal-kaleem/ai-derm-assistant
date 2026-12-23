@@ -396,10 +396,20 @@ export function render(root) {
     button.disabled = true;
 
     navigator.geolocation.getCurrentPosition(
-      (position) => {
+      async (position) => {
         const { latitude, longitude } = position.coords;
         lastPosition = { lat: latitude, lon: longitude };
-        search(latitude, longitude);
+        // Awaited, and its failure shown. Left unawaited, an error inside the
+        // search became an unhandled rejection: the page kept the "Finding skin
+        // doctors near you" line and the skeleton rows and never said why.
+        try {
+          await search(latitude, longitude);
+        } catch (err) {
+          list.innerHTML = "";
+          setStatus(statusEl, err.message || "Could not search around your location.", "err");
+        } finally {
+          button.disabled = false;
+        }
       },
       () => {
         list.innerHTML = "";

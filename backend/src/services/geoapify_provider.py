@@ -261,13 +261,19 @@ def search(lat: float, lon: float, radius_km: float, limit: int = 12) -> List[Di
     if len(clinics) < 5:
         jobs = [
             ("fill", lambda: _request(FILL_CATEGORIES, lat, lon, radius_m, 30, key)),
-            ("name", lambda: _request("healthcare,commercial,service", lat, lon, radius_m, 50, key, name="skin")),
-            ("name", lambda: _request("healthcare,commercial,service", lat, lon, radius_m, 50, key, name="derma")),
+            ("name", lambda: _request("healthcare", lat, lon, radius_m, 50, key, name="skin")),
+            ("name", lambda: _request("healthcare", lat, lon, radius_m, 50, key, name="derma")),
         ]
         with ThreadPoolExecutor(max_workers=3) as pool:
             futures = [(kind, pool.submit(job)) for kind, job in jobs]
             for kind, future in futures:
-                collect(kind, future.result())
+                try:
+                    collect(kind, future.result())
+                except GeoapifyError as exc:
+                    # One pass failing (a rejected category, a rate limit)
+                    # must not throw away what the other passes found; at
+                    # UET a bad name-pass category emptied the whole list.
+                    logger.warning("Geoapify %s pass failed (%s): %s", kind, exc.reason, exc)
 
     clinics.sort(key=lambda c: (
         not (c["is_dermatology"] or c["category"] == "Skin clinic"),

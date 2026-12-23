@@ -234,7 +234,9 @@ class GeolocationService:
             f'  nwr["healthcare"="dermatology"]{around};\n'
             f'  nwr["healthcare:speciality"~"dermatolog",i]{around};\n'
             f'  nwr["name"~"derma|skin",i]["amenity"~"clinic|doctors|hospital"]{around};\n'
-            f'  nwr["name"~"derma|skin",i]["healthcare"]{around};\n'
+            # No bare name-regex over every healthcare element: in dense
+            # north Lahore (UET) that scan timed both mirrors out at 12 s
+            # while the same query answered in 4 s around Johar Town.
             f");\n"
             f"out center tags {DERM_QUERY_LIMIT};\n"
         )

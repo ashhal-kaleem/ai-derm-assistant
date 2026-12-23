@@ -472,16 +472,31 @@ class GeolocationService:
             )
 
         geo = self._geoapify_ladder(lat, lon, radii)
-        if geo and geo.clinics:
+        if geo and len(geo.clinics) >= MIN_RESULTS_BEFORE_WIDENING:
             return geo
+        # A sparse Geoapify answer is not the whole area: around Gulberg,
+        # Lahore it knows two clinics 21 km away while OpenStreetMap knows
+        # the neighbourhood ones. Ask the live tier too and merge, nearest
+        # dermatologists first, instead of letting the thin list stand.
         live, live_failure = self._live(lat, lon, widest)
         if live:
+            merged = {}
+            for clinic in (geo.clinics if geo else []) + live:
+                key = (clinic["name"].strip().lower(),
+                       round(clinic["lat"], 3), round(clinic["lon"], 3))
+                merged.setdefault(key, clinic)
+            clinics = sorted(
+                merged.values(),
+                key=lambda c: (not c["is_dermatology"], c["distance_km"]),
+            )[:MAX_RESULTS]
             return ClinicSearchResult(
-                clinics=live,
-                source=SOURCE_LIVE,
-                attribution=LIVE_ATTRIBUTION,
+                clinics=clinics,
+                source=SOURCE_GEOAPIFY if geo and geo.clinics else SOURCE_LIVE,
+                attribution=geoapify_provider.ATTRIBUTION if geo and geo.clinics else LIVE_ATTRIBUTION,
                 radius_km=widest,
             )
+        if geo and geo.clinics:
+            return geo
         if geo is None and live_failure:
             raise ClinicSearchError("no source could answer", live_failure)
         if geo is not None:

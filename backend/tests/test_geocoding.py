@@ -208,10 +208,10 @@ def test_geocode_label_is_not_an_amenity_inside_the_area(monkeypatch):
     _patch(monkeypatch, {"features": [{"properties": {
         "lat": 24.7794138, "lon": 67.086426,
         "name": "Pattoki Nursery Karachi DHA Phase 8",
-        "suburb": "DHA Phase 8", "city": "Karachi Division",
+        "district": "Karachi District", "city": "Karachi Division",
         "country": "Pakistan", "country_code": "pk", "result_type": "amenity",
         "formatted": "Pattoki Nursery Karachi DHA Phase 8, Karachi Division, Pakistan",
         "rank": {"popularity": 6.0, "importance": 0.6},
     }}]})
     result = geocoding.geocode("DHA Karachi")
-    assert result["label"] == "DHA Phase 8, Karachi Division, Pakistan"
+    assert result["label"] == "DHA, Karachi Division, Pakistan"

@@ -286,6 +286,7 @@ def _clinic(name, lat, lon, distance, derm=True):
 
 def test_geoapify_answers_first(monkeypatch):
     _with_geoapify(monkeypatch, {25.0: [_clinic("London Skin", *LONDON, 0.5)]})
+    monkeypatch.setattr(GeolocationService, "search_clinics", lambda self, **kw: [])
     result = GeolocationService().search(*LONDON, 25)
     assert result.source == geo.SOURCE_GEOAPIFY
     assert [c["name"] for c in result.clinics] == ["London Skin"]
@@ -405,6 +406,7 @@ def test_route_reports_source_attribution_and_radius(monkeypatch):
     from src.api.main import app
 
     _with_geoapify(monkeypatch, {25.0: [_clinic("London Skin", *LONDON, 0.5)]})
+    monkeypatch.setattr(GeolocationService, "search_clinics", lambda self, **kw: [])
     with TestClient(app) as client:
         response = client.get("/clinics?lat=51.5074&lon=-0.1278")
     assert response.status_code == 200
@@ -507,7 +509,10 @@ def test_india_both_down_says_why(monkeypatch):
 
 
 def test_outside_india_asks_geoapify_first(monkeypatch):
-    _with_geoapify(monkeypatch, {25.0: [_clinic("NY Skin", 40.71, -74.00, 0.4)]})
+    # A full Geoapify list needs no live-tier top-up; a sparse one does.
+    _with_geoapify(monkeypatch, {25.0: [
+        _clinic(f"NY Skin {i}", 40.71, -74.00, 0.4 + i) for i in range(5)
+    ]})
 
     def must_not_run(self, **kw):
         raise AssertionError("Geoapify answered, so the live tier is not needed")
@@ -649,3 +654,18 @@ def test_a_full_neighbourhood_answer_is_not_widened(monkeypatch):
     result = GeolocationService().search(*LONDON, 10)
     assert asked == [10.0]
     assert result.radius_km == 10.0
+
+
+def test_a_sparse_geoapify_answer_is_merged_with_overpass(monkeypatch):
+    # Live: around Gulberg, Lahore Geoapify knew two clinics 21 km away and
+    # that thin list blocked the neighbourhood clinics OpenStreetMap knows.
+    _with_geoapify(monkeypatch, {
+        10.0: [], 25.0: [_clinic("Far Skin Expo", *LONDON, 20.9)],
+        50.0: [_clinic("Far Skin Expo", *LONDON, 20.9)],
+    })
+    monkeypatch.setattr(
+        GeolocationService, "search_clinics",
+        lambda self, **kw: [_clinic("Gulberg Skin Clinic", *LONDON, 1.2)],
+    )
+    result = GeolocationService().search(*LONDON, 10)
+    assert [c["name"] for c in result.clinics] == ["Gulberg Skin Clinic", "Far Skin Expo"]

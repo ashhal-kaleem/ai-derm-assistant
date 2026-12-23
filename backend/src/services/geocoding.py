@@ -138,6 +138,15 @@ def _geocode_geoapify(text: str, api_key: str) -> Optional[dict]:
             or props.get("county")
             or (formatted_parts[0] if formatted_parts else "")
         )
+        if not area or any(word in area.lower() for word in ("district", "division", "county")):
+            # The candidate only named an administrative area ("Karachi
+            # District"); the visitor typed the neighbourhood, so label it
+            # with their words minus the city/country they added.
+            city_words = set((props.get("city") or "").lower().split()) | set((props.get("country") or "").lower().split())
+            typed = [word for word in text.split(",", 1)[0].split()
+                     if word.lower() not in city_words]
+            if typed:
+                area = " ".join(word.upper() if len(word) <= 4 else word.title() for word in typed)
         label_parts = []
         for part in (area, props.get("city"), props.get("country") or (formatted_parts[-1] if len(formatted_parts) > 1 else "")):
             if part and part.lower() not in {existing.lower() for existing in label_parts}:

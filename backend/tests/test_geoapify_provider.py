@@ -161,10 +161,12 @@ def test_failing_geoapify_falls_through_to_overpass(monkeypatch):
 
 def test_configured_geoapify_answers_before_overpass(monkeypatch):
     monkeypatch.setattr(geoapify, "get_settings", lambda: _Settings())
+    # A full list (>= the widening threshold) needs no Overpass top-up.
     monkeypatch.setattr(geoapify, "search", lambda lat, lon, radius, limit: [
-        {"name": "Geo Clinic", "lat": lat, "lon": lon, "distance_km": 0.4, "address": None,
+        {"name": "Geo Clinic", "lat": lat, "lon": lon, "distance_km": 0.4 + i, "address": None,
          "phone": None, "category": "Dermatology", "is_dermatology": True,
-         "directions_url": "https://www.google.com/maps/dir/?api=1&destination=51.5,-0.1"},
+         "directions_url": "https://www.google.com/maps/dir/?api=1&destination=51.5,-0.1"}
+        for i in range(5)
     ])
     svc = GeolocationService()
 
@@ -174,7 +176,7 @@ def test_configured_geoapify_answers_before_overpass(monkeypatch):
     monkeypatch.setattr(svc, "search_clinics", overpass_must_not_run)
     result = svc.search(51.5074, -0.1278, 10)
     assert result.source == geo.SOURCE_GEOAPIFY
-    assert [c["name"] for c in result.clinics] == ["Geo Clinic"]
+    assert [c["name"] for c in result.clinics] == ["Geo Clinic"] * 5
 
 
 def test_geoapify_never_badges_a_place_dermatology_without_the_category(monkeypatch):

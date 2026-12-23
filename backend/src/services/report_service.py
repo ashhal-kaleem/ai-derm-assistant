@@ -90,7 +90,11 @@ class ReportService:
             pil_img.thumbnail((max_size, max_size))
             pil_img.save(buf, format="JPEG", quality=85)
             buf.seek(0)
-            return RLImage(buf, width=2.2 * inch, height=2.2 * inch)
+            # Fit inside a 2.2in box without distorting: a photograph squashed to
+            # a square is not the photograph the patient submitted.
+            width, height = pil_img.size
+            scale = (2.2 * inch) / max(width, height)
+            return RLImage(buf, width=width * scale, height=height * scale)
         except Exception:
             return None
 
@@ -122,12 +126,24 @@ class ReportService:
         # 2. Key Findings Summary Table
         is_abstained = prediction.get("is_actionable") is False
         raw_class_name = prediction.get("class_name") or "Skin Lesion"
-        class_name = "Inconclusive — Dermatologist Review Needed" if is_abstained else raw_class_name
+        class_name = "Inconclusive (no lesion type assigned)" if is_abstained else raw_class_name
         class_code = (prediction.get("predicted_class") or "unk").upper()
         conf = float(prediction.get("confidence") or 0.0)
         risk_level = str(prediction.get("risk_level") or "green").lower()
         risk_label = prediction.get("risk_label") or ("See doctor urgently" if risk_level == "red" else ("Monitor" if risk_level == "yellow" else "Benign"))
-        uncertainty_text = str(prediction.get("uncertainty") or ("High" if is_abstained else "Low")).capitalize()
+        # The report must never reassure more than the prediction does. An
+        # abstention, or a prediction carrying no confidence at all, is never
+        # printed as benign and never as low uncertainty.
+        if is_abstained or conf <= 0.0:
+            if risk_level == "green":
+                risk_level = "yellow"
+            if str(risk_label).strip().lower() == "benign":
+                risk_label = "Monitor"
+        uncertainty_text = (
+            "High"
+            if is_abstained or conf <= 0.0
+            else str(prediction.get("uncertainty") or "Low").capitalize()
+        )
 
         badge_color = "#D32F2F" if risk_level == "red" else ("#FBC02D" if risk_level == "yellow" else "#388E3C")
         safe_class_name = html.escape(str(class_name))

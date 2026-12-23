@@ -34,23 +34,29 @@
   }
 }
 
-/* 3. Home hero: the serif heading rises out of its own line box, and the photo
- * drifts almost imperceptibly so it does not read as a still. */
-/* Block by default so the two lines stay separate even without JavaScript. */
-.line-mask {
+/* 3. Home hero: the heading generates word by word (ReactBits Text Generate
+ * Effect), and the photo drifts almost imperceptibly so it does not read as a
+ * still. Each line is a block so the two lines stay separate even without
+ * JavaScript, and each word is inline-block so it can carry its own blur. */
+.gen-line {
   display: block;
-  overflow: hidden;
 }
 
-.js .line-mask > span {
-  display: block;
-  animation: line-up 520ms cubic-bezier(0.2, 0.7, 0.3, 1) both;
-  animation-delay: calc(var(--d, 0) * 90ms);
+.gen-word {
+  display: inline-block;
 }
 
-@keyframes line-up {
-  from { transform: translateY(105%); }
-  to { transform: none; }
+.js .gen-word {
+  opacity: 0;
+  filter: blur(8px);
+  animation: word-in 400ms cubic-bezier(0.2, 0.7, 0.3, 1) both;
+  /* 120ms so it does not fight the 260ms view-enter, then 40ms per word. */
+  animation-delay: calc(120ms + var(--i, 0) * 40ms);
+}
+
+@keyframes word-in {
+  from { opacity: 0; filter: blur(8px); }
+  to { opacity: 1; filter: blur(0); }
 }
 
 .js .home-hero img {
@@ -267,7 +273,7 @@ nav a.active {
 @media (prefers-reduced-motion: reduce) {
   .view-enter,
   .js [data-reveal],
-  .js .line-mask > span,
+  .js .gen-word,
   .js .home-hero img,
   .js #preview:not(.hidden),
   .js #tier-swatch,
@@ -276,6 +282,13 @@ nav a.active {
   .drop.analyzing::after,
   .skeleton span {
     animation: none !important;
+  }
+
+  /* Reduced motion must not leave the heading invisible: the words carry
+     opacity 0 and a blur while the animation is pending. */
+  .js .gen-word {
+    opacity: 1;
+    filter: none;
   }
 
   .btn,

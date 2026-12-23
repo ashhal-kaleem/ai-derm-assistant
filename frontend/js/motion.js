@@ -9,7 +9,7 @@ const REDUCED =
   window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 // Order matters: this is the order the eye should travel down the view.
-const REVEAL = "[data-reveal], .line-mask";
+const REVEAL = "[data-reveal]";
 
 export function reveal(root) {
   if (!root || REDUCED) return;

@@ -53,6 +53,12 @@ SEARCH_DEADLINE_SECONDS = 14.0  # whole live tier, both mirrors and the retry
 # needs up to 14 s and a cold page also pays the snapshot read, so 30 s leaves
 # the page (65 s deadline) and the function (60 s) room to spare.
 CLINIC_BUDGET_SECONDS = 30.0  # whole /clinics request, every tier
+# A thin bundle is topped up from the live tier, but the visitor already has
+# rows in hand: waiting the live tier's whole budget for a merge is a bad trade.
+# Measured 2026-12-24: Multan answered in 11.98 s because a one-row bundle waited
+# on live OpenStreetMap. The top-up gets this long, and the bundle's rows are
+# returned regardless of whether it arrives.
+SNAPSHOT_TOPUP_SECONDS = 2.5
 
 # How long a failed live tier is skipped for. Measured on 2026-12-23: the bad
 # windows on overpass-api.de lasted 6+ minutes (15:06-15:12 UTC) and 7+ minutes
@@ -530,6 +536,7 @@ class GeolocationService:
 
         dataset = clinic_dataset.for_point(lat, lon)
         bundled: List[Dict[str, Any]] = []
+        live_deadline = deadline
         if dataset is not None:
             bundled = self._dedup(dataset.search(lat, lon, requested, MAX_RESULTS))
             if len(bundled) >= MAX_RESULTS:
@@ -540,12 +547,17 @@ class GeolocationService:
                     radius_km=requested,
                     snapshot=dataset.snapshot,
                 )
+            if bundled:
+                # Thin bundle: the rows are already in hand, so the live top-up
+                # gets a short leash. It can only add to the answer; missing the
+                # deadline changes nothing.
+                live_deadline = min(deadline, time.monotonic() + SNAPSHOT_TOPUP_SECONDS)
 
         # A thin snapshot must not block the live tier. Near Manawan, Lahore,
         # the Pakistan bundle knew one general clinic within 10 km while live
         # OpenStreetMap knew the hospital 1.0 km away and eleven more nearby
         # places; returning the single bundled row made the list look empty.
-        live, live_failure, live_radius = self._live_ladder(lat, lon, radii, deadline)
+        live, live_failure, live_radius = self._live_ladder(lat, lon, radii, live_deadline)
         if live:
             merged = self._dedup([*live, *bundled])
             merged.sort(

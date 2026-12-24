@@ -512,3 +512,33 @@ def test_a_thin_snapshot_is_topped_up_from_the_live_tier(monkeypatch):
         "Ghurki Hospital",
         "SAIF CLINIC - DR SAJAWAL SAIF",
     ]
+
+
+def test_a_thin_bundle_does_not_wait_long_for_the_live_top_up(monkeypatch):
+    """A one-row bundle must answer at once: the top-up gets a short leash and
+    missing it changes nothing."""
+    seen = {}
+
+    def slow_live(self, lat, lon, radii, deadline=None):
+        seen["deadline"] = deadline
+        return [], geo.REASON_BUSY, radii[-1]
+
+    monkeypatch.setattr(GeolocationService, "_live_ladder", slow_live)
+    started = time.monotonic()
+    result = GeolocationService().search(30.1575, 71.5249, 50)  # Multan, a thin bundle
+    elapsed = time.monotonic() - started
+    assert result.source == geo.SOURCE_SNAPSHOT
+    assert result.clinics
+    assert elapsed < geo.SNAPSHOT_TOPUP_SECONDS
+    assert seen["deadline"] is not None
+    assert seen["deadline"] - started <= geo.SNAPSHOT_TOPUP_SECONDS + 0.1
+
+
+def test_a_full_bundle_never_asks_the_live_tier(monkeypatch):
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("a full bundle must answer alone")
+
+    monkeypatch.setattr(GeolocationService, "_live_ladder", must_not_run)
+    result = GeolocationService().search(31.5204, 74.3587, 50)  # Lahore, full list
+    assert result.source == geo.SOURCE_SNAPSHOT
+    assert len(result.clinics) == geo.MAX_RESULTS

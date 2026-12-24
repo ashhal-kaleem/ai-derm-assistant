@@ -55,17 +55,23 @@ function mapsSearchUrl(origin) {
   return "https://www.google.com/maps/search/" + query;
 }
 
-// Directions links come from third-party map data. Only an https URL is ever
-// rendered as an href; anything else (a javascript: scheme, a bare host) is
-// dropped rather than trusted.
-function safeDirectionsUrl(url) {
-  if (typeof url !== "string") return null;
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === "https:" ? parsed.href : null;
-  } catch {
-    return null;
+// Directions are built here, pin to pin: origin is the exact position the
+// visitor shared (or the typed area centre), destination is the exact
+// clinic pin on the map. A bare destination let Google start from its own
+// IP-based location guess and label the end with the nearest street
+// address, which read as directions to somewhere else.
+function directionsUrl(clinic, origin) {
+  if (typeof clinic.lat !== "number" || typeof clinic.lon !== "number") return null;
+  const params = new URLSearchParams({
+    api: "1",
+    destination: clinic.lat + "," + clinic.lon,
+    travelmode: "driving",
+    dir_action: "navigate",
+  });
+  if (origin && typeof origin.lat === "number" && typeof origin.lon === "number") {
+    params.set("origin", origin.lat + "," + origin.lon);
   }
+  return "https://www.google.com/maps/dir/?" + params.toString();
 }
 
 function computeMap(origin, rows, width, height) {
@@ -197,7 +203,7 @@ export default function Clinics() {
     [result, mapSize]
   );
 
-  async function search(lat, lon, originNote = "", attempt = 0) {
+  async function search(lat, lon, originNote = "") {
     const seq = ++searchSeq.current;
     if (abortRef.current) abortRef.current.abort();
     const controller = new AbortController();
@@ -319,21 +325,17 @@ export default function Clinics() {
     setLoading(true);
     setBusy(true);
 
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const { latitude, longitude, accuracy } = position.coords;
-        // A coarse fix (desktop IP location can be a whole city off) must
-        // say so: distances are measured from wherever the browser thinks
-        // the visitor is, and a silent ±20 km fix reads as "wrong clinics".
-        const note =
-          typeof accuracy === "number" && accuracy > 2000
-            ? "Your browser's location is approximate (±" +
-              Math.round(accuracy / 100) / 10 +
-              " km), so distances may be off — type your area above for an exact centre. "
-            : "";
-        search(latitude, longitude, note);
-      },
-      () => {
+    // The first fix is often the coarse one (Wi-Fi/IP, hundreds of metres
+    // or worse) and GPS refines it over the next seconds. Watch briefly
+    // and search from the most accurate reading, stopping early once the
+    // fix is tight, so "near me" is centred on the visitor, not their ISP.
+    let best = null;
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      navigator.geolocation.clearWatch(watchId);
+      if (!best) {
         setLoading(false);
         setBusy(false);
         setStatus({
@@ -341,9 +343,32 @@ export default function Clinics() {
           kind: "err",
         });
         if (placeInputRef.current) placeInputRef.current.focus();
+        return;
+      }
+      const { latitude, longitude, accuracy } = best.coords;
+      // Say how tight the fix is either way: distances are measured from
+      // this centre, and a silent ±20 km desktop fix reads as wrong clinics.
+      const note =
+        typeof accuracy === "number" && accuracy > 2000
+          ? "Your browser's location is approximate (±" +
+            Math.round(accuracy / 100) / 10 +
+            " km), so distances may be off — type your area above for an exact centre. "
+          : typeof accuracy === "number"
+            ? "Using your location (accurate to about ±" + Math.max(5, Math.round(accuracy)) + " m). "
+            : "";
+      search(latitude, longitude, note);
+    };
+    const watchId = navigator.geolocation.watchPosition(
+      (position) => {
+        if (!best || position.coords.accuracy < best.coords.accuracy) best = position;
+        if (position.coords.accuracy <= 75) finish();
+      },
+      () => {
+        if (!best) finish();
       },
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
     );
+    setTimeout(finish, 8000);
   }
 
   const rows = result ? result.rows : [];
@@ -466,7 +491,7 @@ export default function Clinics() {
           )}
           {!loading &&
             rows.map((clinic, index) => {
-              const directions = safeDirectionsUrl(clinic.directions_url);
+              const directions = directionsUrl(clinic, result.origin);
               const tagText = clinic.is_dermatology ? "Dermatologist" : clinic.category;
               const bits = [];
               if (typeof clinic.distance_km === "number") {

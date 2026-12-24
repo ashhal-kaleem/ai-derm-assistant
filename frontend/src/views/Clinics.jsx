@@ -331,6 +331,7 @@ export default function Clinics() {
     // fix is tight, so "near me" is centred on the visitor, not their ISP.
     let best = null;
     let settled = false;
+    let lastError = null;
     const finish = () => {
       if (settled) return;
       settled = true;
@@ -338,10 +339,17 @@ export default function Clinics() {
       if (!best) {
         setLoading(false);
         setBusy(false);
-        setStatus({
-          text: "Location was not shared. Type a town or area above and search that instead.",
-          kind: "err",
-        });
+        // Name the actual failure: a blocked permission, a device that
+        // cannot fix its position, and a timeout need different actions,
+        // and one vague "not shared" message helps with none of them.
+        const code = lastError && lastError.code;
+        const text =
+          code === 1
+            ? "Location permission is blocked for this site. Tap the lock/tune icon in the address bar, allow Location, then try again — or type your area above."
+            : code === 2
+              ? "Your device could not determine its location. Turn on GPS/location services and Wi-Fi, then try again — or type your area above."
+              : "Finding your location timed out. Try again outdoors or near a window — or type your area above.";
+        setStatus({ text, kind: "err" });
         if (placeInputRef.current) placeInputRef.current.focus();
         return;
       }
@@ -363,12 +371,31 @@ export default function Clinics() {
         if (!best || position.coords.accuracy < best.coords.accuracy) best = position;
         if (position.coords.accuracy <= 75) finish();
       },
-      () => {
-        if (!best) finish();
+      (error) => {
+        lastError = error;
+        if (best) return;
+        if (error.code === 1) {
+          finish();
+          return;
+        }
+        // High-accuracy GPS failing is not the end: one coarse network
+        // fix still centres the search on the right neighbourhood, and
+        // the accuracy note will say how coarse it is.
+        navigator.geolocation.getCurrentPosition(
+          (position) => {
+            best = position;
+            finish();
+          },
+          (fallbackError) => {
+            lastError = fallbackError;
+            finish();
+          },
+          { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
+        );
       },
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
     );
-    setTimeout(finish, 8000);
+    setTimeout(finish, 12000);
   }
 
   const rows = result ? result.rows : [];

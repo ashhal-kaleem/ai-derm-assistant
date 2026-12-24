@@ -31,11 +31,6 @@ DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 # as a fast reject before the real border test; the outline inside each bundle
 # decides the actual border.
 COUNTRIES: Dict[str, Dict[str, Any]] = {
-    "in": {
-        "name": "India",
-        "file": "india_health_facilities.json.gz",
-        "bounds": {"lat_min": 6.5, "lat_max": 37.5, "lon_min": 68.0, "lon_max": 97.5},
-    },
     "pk": {
         "name": "Pakistan",
         "file": "pakistan_health_facilities.json.gz",

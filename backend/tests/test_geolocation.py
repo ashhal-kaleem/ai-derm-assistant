@@ -436,3 +436,36 @@ def test_a_covered_point_with_an_empty_bundle_falls_to_the_live_tier(monkeypatch
     result = GeolocationService().search(31.5204, 74.3587, 50)
     assert result.source == geo.SOURCE_LIVE
     assert [c["name"] for c in result.clinics] == ["Live Skin Clinic"]
+
+
+# --------------------------------------------------------- bundle quality
+
+
+def test_a_medical_store_is_not_a_skin_clinic():
+    """Quetta's only row within 50 km was "Sudais Medical store"; the page
+    listed it as a skin clinic."""
+    from src.services import clinic_dataset
+
+    dataset = clinic_dataset.for_point(30.1798, 66.975)  # Quetta
+    if dataset is None:
+        pytest.skip("Pakistan bundle not present")
+    names = [row[0].lower() for row in dataset.dermatology + dataset.general]
+    for junk in ("medical store", "pharmacy", "chemist", "diagnostic", "laborator", "optician"):
+        assert not any(junk in n for n in names), f"{junk} is in the bundle"
+
+
+def test_the_bundle_holds_only_skin_providers():
+    """Every row in the fill tier says skin, derma, hair, laser, aesthetic or
+    cosmetology: a general hospital with no skin signal is not a skin clinic."""
+    from src.services import clinic_dataset
+
+    import re
+
+    signal = re.compile(r"skin|derma|venereolog|tricolog|\bhair\b|laser|aesthet|cosmetolog|cosmetic", re.I)
+    for country in ("in", "pk"):
+        try:
+            dataset = clinic_dataset.get_dataset(country)
+        except Exception:
+            continue
+        for row in dataset.general:
+            assert signal.search(row[0]), f"{country} fill row with no skin signal: {row[0]}"

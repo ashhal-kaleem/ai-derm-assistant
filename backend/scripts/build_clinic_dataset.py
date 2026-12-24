@@ -80,6 +80,21 @@ NOT_SKIN_RE = re.compile(
     r"|veterinar|blood bank|laborator|pharmac|diagnostic|maternity|child",
     re.I,
 )
+# A shop that sells medicine is not a clinic, and neither is a lab, an imaging
+# centre or an optician. "Sudais Medical store" in Quetta was the only row within
+# 50 km and the page listed it as a skin clinic.
+EXCLUDE_ALWAYS_RE = re.compile(
+    r"medical store|medical shop|medicos|pharmac|chemist|druggist|drug house|drug store"
+    r"|diagnostic|pathlab|path lab|laborator|\bx-?ray\b|scan cent|imaging|blood bank"
+    r"|ambulance|optical|optician",
+    re.I,
+)
+# The fill tier is only for providers whose name actually says they treat skin:
+# a general hospital or a family clinic with no skin signal is not a skin clinic.
+SKIN_SIGNAL_RE = re.compile(
+    r"skin|derma|venereolog|tricolog|\bhair\b|laser|aesthet|cosmetolog|cosmetic",
+    re.I,
+)
 CLINIC_KINDS = {"clinic", "doctor", "doctors", "hospital", "centre", "health_post", "dentist"}
 
 
@@ -191,6 +206,9 @@ def main(country: str, path, boundary_path=None, source=None, snapshot=None, ext
         named = bool(NAME_RE.search(name)) and kind in {"clinic", "doctor", "doctors", "hospital"}
         if named and not tagged and EYE_LASER_RE.search(name):
             named = False  # an eye or laser-vision centre, not a skin practice
+        if (tagged or named) and EXCLUDE_ALWAYS_RE.search(name):
+            # A shop or a lab is never a dermatologist, whatever its tags say.
+            continue
         if (tagged or named) and DENTAL_RE.search(name) and not SKIN_WORD_RE.search(name):
             # A dental practice is not a dermatologist, whether it is tagged
             # dermatology or only says "cosmetics"; a name that also says skin,
@@ -203,6 +221,10 @@ def main(country: str, path, boundary_path=None, source=None, snapshot=None, ext
             derm.append([name, round(lat, 5), round(lon, 5), address(props) or None, kind, 0 if strong else 1])
         elif kind in {"clinic", "doctor", "doctors", "hospital"}:
             if NOT_SKIN_RE.search(name) or NOT_SKIN_RE.search(speciality):
+                continue
+            if EXCLUDE_ALWAYS_RE.search(name) or not SKIN_SIGNAL_RE.search(name):
+                # A medical store, a lab, or a name with no skin signal at all:
+                # the fill tier exists to add skin providers, not to pad a list.
                 continue
             if SKIN_SURGERY_RE.search(name) or SKIN_SURGERY_RE.search(speciality):
                 general.append([name, round(lat, 5), round(lon, 5), "Plastic surgery"])

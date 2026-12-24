@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { clinics, geocode } from "../api.js";
+import { geocode } from "../api.js";
+import { searchClinicsNear } from "../clinicSearch.js";
 import { reveal } from "../motion.js";
 
-// One radius, chosen for the user: the widest the API allows, around the shared
-// location or the typed area. There is no radius control, because every card
-// already shows its own distance and the only thing worth choosing here is the
-// place. There is no widening ladder on the server either: one radius goes out,
-// and the answer says which radius it was (radius_km).
-const SEARCH_RADIUS_KM = 50;
+// The 20 December frontend used a 10 km nearby radius, while still showing
+// the nearest dermatology/skin places up to 25 km because they are sparse in
+// OpenStreetMap. The later 50 km list buried the actually-near clinics.
+const SEARCH_RADIUS_KM = 10;
+const DERMATOLOGY_RADIUS_KM = 25;
 
 // Map geometry. Tiles come straight from OpenStreetMap: no key, no third-party
 // script, and every clinic gets a pin.
@@ -55,16 +55,21 @@ function mapsSearchUrl(origin) {
   return "https://www.google.com/maps/search/" + query;
 }
 
-// Directions are built here, pin to pin: origin is the exact position the
-// visitor shared (or the typed area centre), destination is the exact
-// clinic pin on the map. A bare destination let Google start from its own
-// IP-based location guess and label the end with the nearest street
-// address, which read as directions to somewhere else.
+// Directions destination is the named clinic and its address, not a bare
+// latitude/longitude. The old frontend documented why: a bare pin makes
+// Google snap to whatever business or street is closest to that point, so
+// the route appears to end somewhere else. Origin remains the exact position
+// the visitor shared (or the typed-area centre).
 function directionsUrl(clinic, origin) {
-  if (typeof clinic.lat !== "number" || typeof clinic.lon !== "number") return null;
+  const address =
+    clinic.address && clinic.address !== "Address not listed" ? clinic.address : "";
+  const destination = [clinic.name, address].filter(Boolean).join(", ");
+  if (!destination && (typeof clinic.lat !== "number" || typeof clinic.lon !== "number")) {
+    return null;
+  }
   const params = new URLSearchParams({
     api: "1",
-    destination: clinic.lat + "," + clinic.lon,
+    destination: destination || clinic.lat + "," + clinic.lon,
     travelmode: "driving",
     dir_action: "navigate",
   });
@@ -233,6 +238,20 @@ export default function Clinics() {
     if (result && listRef.current) reveal(listRef.current);
   }, [result]);
 
+  const autoLocationStarted = useRef(false);
+  useEffect(() => {
+    if (autoLocationStarted.current || !navigator.permissions || !navigator.geolocation) return;
+    autoLocationStarted.current = true;
+    navigator.permissions
+      .query({ name: "geolocation" })
+      .then((permission) => {
+        if (permission.state === "granted") onUseLocation();
+      })
+      .catch(() => {});
+    // onUseLocation is the button handler; this runs once on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const map = useMemo(
     () =>
       result ? computeMap(result.origin, result.rows, mapSize.width, mapSize.height) : null,
@@ -245,7 +264,7 @@ export default function Clinics() {
     const controller = new AbortController();
     abortRef.current = controller;
 
-    setStatus({ text: "Finding skin doctors within " + SEARCH_RADIUS_KM + " km…", kind: "busy" });
+    setStatus({ text: "Finding skin doctors near this spot…", kind: "busy" });
     setLoading(true);
     setBusy(true);
     // A cold search asks a public map service first and can take several
@@ -263,7 +282,7 @@ export default function Clinics() {
       }, 9000),
     ];
     try {
-      const body = await clinics(lat, lon, SEARCH_RADIUS_KM, controller.signal);
+      const body = await searchClinicsNear(lat, lon, SEARCH_RADIUS_KM, controller.signal);
       if (seq !== searchSeq.current) return;
       if (body && body.status === "unavailable") {
         setResult(null);
@@ -287,10 +306,16 @@ export default function Clinics() {
         // one the page asked for: a list with a 30 km clinic under a "10 km"
         // label is a false label.
         const answeredKm = typeof body.radius_km === "number" ? body.radius_km : SEARCH_RADIUS_KM;
+        const dermatologyKm =
+          typeof body.dermatology_radius_km === "number"
+            ? body.dermatology_radius_km
+            : DERMATOLOGY_RADIUS_KM;
         const fromSnapshot = rows.some((c) => c.from_snapshot);
         setStatus({
           text:
-            "Within " +
+            "Skin doctors within " +
+            dermatologyKm +
+            " km; other clinics within " +
             answeredKm +
             " km." +
             (fromSnapshot && body.data_snapshot
@@ -305,7 +330,13 @@ export default function Clinics() {
         // a source that could not answer comes back as a 503 instead.
         const searched = body && typeof body.radius_km === "number" ? body.radius_km : SEARCH_RADIUS_KM;
         setStatus({
-          text: originNote + "No skin doctors are listed within " + searched + " km of this spot.",
+          text:
+            originNote +
+            "No skin doctors are listed within " +
+            DERMATOLOGY_RADIUS_KM +
+            " km, and no other clinics within " +
+            searched +
+            " km of this spot.",
           kind: "err",
         });
       }
@@ -356,38 +387,26 @@ export default function Clinics() {
 
     let best = null;
     let lastError = null;
-    const consider = (position) => {
-      if (!best || position.coords.accuracy < best.coords.accuracy) best = position;
-    };
-
     if (navigator.geolocation) {
-      // This is the sequence that worked in the old frontend, with one
-      // accuracy improvement: a fast fresh network fix first, then a
-      // high-accuracy GPS/Wi-Fi refinement whenever that first fix is
-      // coarser than 100 m. The previous watchPosition version could give
-      // up after 12 seconds while permission/GPS was still pending.
-      try {
-        consider(
-          await getPosition({ enableHighAccuracy: false, timeout: 10000, maximumAge: 0 })
-        );
-      } catch (error) {
-        lastError = error;
-      }
-
-      const needsRefinement = !best || best.coords.accuracy > 100;
-      if (needsRefinement && !(lastError && lastError.code === 1)) {
-        setStatus({ text: "Refining your location for nearby clinics…", kind: "busy" });
+      // Exact sequence from the old frontend that worked: a fast network fix
+      // first (a recent cached fix is accepted), and only if that fails, one
+      // high-accuracy GPS/Wi-Fi attempt. Forcing a fresh fix and then a
+      // refinement round made the new page slower and more failure-prone.
+      const attempts = [
+        { enableHighAccuracy: false, timeout: 15000, maximumAge: 10 * 60 * 1000 },
+        { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 },
+      ];
+      for (const options of attempts) {
         try {
-          consider(
-            await getPosition({ enableHighAccuracy: true, timeout: 20000, maximumAge: 0 })
-          );
+          best = await getPosition(options);
           lastError = null;
+          break;
         } catch (error) {
-          if (!best) lastError = error;
+          lastError = error;
+          if (error && error.code === 1) break;
         }
       }
     }
-
     if (best) {
       const { latitude, longitude, accuracy } = best.coords;
       const note =

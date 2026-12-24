@@ -44,7 +44,7 @@ def test_dermatology_first_then_nearest():
     assert "destination=31.55,74.36" in out[0]["directions_url"]
 
 
-def test_unavailable_returns_503_with_reason(monkeypatch):
+def test_unavailable_is_200_with_the_reason(monkeypatch):
     from fastapi.testclient import TestClient
     from src.api.main import app
 
@@ -55,7 +55,7 @@ def test_unavailable_returns_503_with_reason(monkeypatch):
     with TestClient(app) as c:
         # London: no bundled snapshot covers it, so a failed live tier is an outage.
         r = c.get("/clinics?lat=51.5074&lon=-0.1278")
-    assert r.status_code == 503
+    assert r.status_code == 200, "a busy map source is not a server error"
     body = r.json()
     assert body["status"] == "unavailable"
     assert body["clinics"] == []
@@ -73,8 +73,9 @@ def test_broken_source_gets_its_own_message(monkeypatch):
     monkeypatch.setattr(GeolocationService, "search_clinics", boom)
     with TestClient(app) as c:
         r = c.get("/clinics?lat=51.5074&lon=-0.1278")
-    assert r.status_code == 503
+    assert r.status_code == 200
     body = r.json()
+    assert body["status"] == "unavailable"
     assert body["reason"] == geo.REASON_BROKEN
     assert "busy" not in body["message"].lower()
     assert "not responding correctly" in body["message"].lower()

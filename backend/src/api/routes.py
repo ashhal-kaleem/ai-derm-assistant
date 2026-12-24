@@ -7,7 +7,6 @@ from PIL import Image, ImageOps
 
 from starlette.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
-from fastapi.responses import JSONResponse
 
 from src.api.dependencies import (
     get_current_user,
@@ -461,7 +460,7 @@ def get_lesion_timeline(
 @router.get(
     "/clinics",
     response_model=ClinicSearchResponse,
-    responses={503: {"model": ClinicSearchResponse, "description": "Map data source unavailable"}},
+    responses={200: {"model": ClinicSearchResponse, "description": "An empty list with status unavailable when no map source could answer"}},
     tags=["Geolocation"],
     dependencies=[Depends(enforce_standard_rate_limit)],
 )
@@ -485,17 +484,19 @@ def find_nearby_clinics(
         # and exact GPS coordinates never reach the map providers.
         result = geo_service.search(lat=round(lat, 3), lon=round(lon, 3), radius_km=radius_km)
     except ClinicSearchError as exc:
-        # 503, not 200: a map outage is a failure of this endpoint, and monitoring
-        # and retries have to be able to see it. The body still carries the reason
-        # so the page can say "busy" or "broken" instead of "no doctors nearby".
+        # 200 with status "unavailable", not a server error: a busy map source is
+        # not this page failing, and a 503 turned an honest "we could not check"
+        # into an error state in the browser. The body still carries the reason,
+        # so the page says "busy" or "broken" instead of "no doctors nearby", and
+        # the log line keeps the outage visible to monitoring. It is never a
+        # silent fake result: the list is empty and the status says why.
         logger.warning(f"Clinic search unavailable ({exc.reason}): {exc}")
-        body = ClinicSearchResponse(
+        return ClinicSearchResponse(
             clinics=[],
             status="unavailable",
             message=exc.user_message,
             reason=exc.reason,
         )
-        return JSONResponse(status_code=503, content=body.model_dump())
     if result.clinics:
         # A good list for an area stays good for hours; caching it at the
         # edge means the next visitor there does not wait on busy public

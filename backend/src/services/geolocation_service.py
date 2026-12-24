@@ -511,8 +511,8 @@ class GeolocationService:
         """The bundled snapshot first where it covers the point, the live tier after.
 
         A bundled country answers from its own snapshot when that snapshot has a
-        full list: the lookup is in-process, so a visitor in Pakistan or India
-        waits microseconds instead of the live tier's seconds. A thin snapshot
+        full list: the lookup is in-process, so a visitor in Pakistan waits
+        microseconds instead of the live tier's seconds. A thin snapshot
         is topped up from live OpenStreetMap and merged, because one bundled
         row must not hide the nearby hospitals the live map knows. Outside
         every bundle the live tier is the only

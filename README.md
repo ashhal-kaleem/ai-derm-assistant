@@ -158,23 +158,22 @@ from the Vercel project.
 ## Clinic data
 
 `/clinics` answers from the live OpenStreetMap Overpass tier, with a bundled
-India snapshot behind it inside India. There is no third-party places provider
-and no key to configure.
+Pakistan snapshot in front of it inside Pakistan. There is no third-party places
+provider and no key to configure.
 
 | | |
 |---|---|
 | Live source | [OpenStreetMap Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API), dermatology tags first and then general practice / family clinic names, `around:radius,lat,lon` |
 | Licence | Data is OSM-derived: © OpenStreetMap contributors, ODbL 1.0, printed with every result |
-| Bundled snapshot | `backend/data/pakistan_health_facilities.json.gz`, an ODbL extract of OpenStreetMap pulled straight from the Overpass API for the whole country (extracted 2026-12-23). A point inside Pakistan is answered from the bundle first and the live tier is asked only when the bundle has nothing within the radius; `data_snapshot` carries the bundle's date |
+| Bundled snapshot | `backend/data/pakistan_health_facilities.json.gz`, an ODbL extract of OpenStreetMap pulled straight from the Overpass API for the whole country (extracted 2026-12-23). A point inside Pakistan answers from the bundle first when the bundle has a full list; a thin bundle is topped up from the live tier and merged, and a bundle with nothing in the radius falls through to the live tier alone. `data_snapshot` carries the bundle's date |
 
 Pakistan is the only country that ships a bundle today. Which countries ship is
 the `COUNTRIES` table in `backend/src/services/clinic_dataset.py`, and adding one
-is a bundle from the builder plus a row there. A covered point answers from its
-bundle in microseconds and only falls to the live tier when the bundle has
-nothing within the radius. A point outside every bundle never reads one: the
-live tier is the only source there, so its empty answer is final and its failure
-is an outage, which is the cost of shipping one country's bundle rather than
-two. A failure is never reported as an empty area: when no mirror
+is a bundle from the builder plus a row there. A covered point starts from its
+bundle in microseconds and pays for the live tier only when the bundle is thin
+or empty. A point outside every bundle never reads one: the live tier is the
+only source there, so its empty answer is final and its failure is an outage,
+which is the cost of shipping one country's bundle rather than two. A failure is never reported as an empty area: when no mirror
 can answer, the route returns 503 with the reason (busy, broken or unreachable)
 and the page says the map service is unavailable rather than "no skin doctors
 here".

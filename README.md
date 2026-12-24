@@ -165,15 +165,14 @@ and no key to configure.
 |---|---|
 | Live source | [OpenStreetMap Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API), dermatology tags first and then general practice / family clinic names, `around:radius,lat,lon` |
 | Licence | Data is OSM-derived: © OpenStreetMap contributors, ODbL 1.0, printed with every result |
-| Bundled snapshot | `backend/data/pakistan_health_facilities.json.gz`, an ODbL extract of OpenStreetMap pulled straight from the Overpass API for the whole country (extracted 2026-12-23). It tops up a live answer shorter than 12 places inside Pakistan and answers when the live tier fails there; `data_snapshot` carries the bundle's date |
+| Bundled snapshots | One ODbL extract per covered country, in `backend/data/`: `pakistan_health_facilities.json.gz` (Overpass extraction, 2026-12-23) and `india_health_facilities.json.gz` (2026-10-09). A point inside a covered country is answered from its bundle first and the live tier is asked only when the bundle has nothing within the radius; `data_snapshot` carries the date of the bundle that answered |
 
-Pakistan is the only country that ships a bundle today, by the owner's decision
-on 2026-12-23; the builder keeps its recipe for other countries, so another one
-can be added later without new code. Which countries ship is the `COUNTRIES`
-table in `backend/src/services/clinic_dataset.py`, and adding one is a bundle
-from the builder plus a row there. A point outside every bundle never reads one:
-the live tier is the only source there, so its empty answer is final and its
-failure is an outage. A failure is never reported as an empty area: when no mirror
+Which countries ship a bundle is the `COUNTRIES` table in
+`backend/src/services/clinic_dataset.py`, and adding one is a bundle from the
+builder plus a row there. A covered point answers from its bundle in
+microseconds and only falls to the live tier when the bundle has nothing within
+the radius. A point outside every bundle never reads one: the live tier is the
+only source there, so its empty answer is final and its failure is an outage. A failure is never reported as an empty area: when no mirror
 can answer, the route returns 503 with the reason (busy, broken or unreachable)
 and the page says the map service is unavailable rather than "no skin doctors
 here".

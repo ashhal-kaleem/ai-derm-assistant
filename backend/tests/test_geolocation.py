@@ -454,18 +454,14 @@ def test_a_medical_store_is_not_a_skin_clinic():
         assert not any(junk in n for n in names), f"{junk} is in the bundle"
 
 
-def test_the_bundle_holds_only_skin_providers():
-    """Every row in the fill tier says skin, derma, hair, laser, aesthetic or
-    cosmetology: a general hospital with no skin signal is not a skin clinic."""
+def test_a_general_clinic_stays_in_the_fill_tier():
+    """A primary health centre or a family clinic is a legitimate fallback for
+    someone with a skin problem, and the response labels it as not dermatology.
+    It is kept: only shops, labs and opticians are dropped."""
     from src.services import clinic_dataset
 
-    import re
-
-    signal = re.compile(r"skin|derma|venereolog|tricolog|\bhair\b|laser|aesthet|cosmetolog|cosmetic", re.I)
-    for country in ("in", "pk"):
-        try:
-            dataset = clinic_dataset.get_dataset(country)
-        except Exception:
-            continue
-        for row in dataset.general:
-            assert signal.search(row[0]), f"{country} fill row with no skin signal: {row[0]}"
+    dataset = clinic_dataset.for_point(21.1498134, 79.0820556)  # Nagpur
+    if dataset is None:
+        pytest.skip("India bundle not present")
+    names = [row[0].lower() for row in dataset.general]
+    assert any("primary health" in n or "clinic" in n for n in names), "the fill tier is not empty"

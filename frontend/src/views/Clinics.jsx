@@ -146,6 +146,42 @@ function computeMap(origin, rows, width, height) {
   };
 }
 
+
+function getPosition(options) {
+  return new Promise((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(resolve, reject, options);
+  });
+}
+
+function locationReason(error) {
+  if (!navigator.geolocation) return "this browser does not support location";
+  if (error && error.code === 1) return "location permission is blocked for this site";
+  if (error && error.code === 2) return "your device could not determine its location";
+  if (error && error.code === 3) return "the location request timed out";
+  return "your exact location was unavailable";
+}
+
+// The old frontend never left the visitor with a dead end: when the browser
+// could not supply a device fix, it used an approximate IP location and said
+// so. Keep that fallback, but never disguise it as an exact position.
+async function getIpLocation() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const response = await fetch("https://ipwho.is/", {
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    const data = await response.json();
+    if (!data.success || typeof data.latitude !== "number" || typeof data.longitude !== "number") {
+      throw new Error("IP location lookup failed");
+    }
+    return { lat: data.latitude, lon: data.longitude, city: data.city || "" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export default function Clinics() {
   const [place, setPlace] = useState("");
   const [status, setStatus] = useState({ text: "", kind: "" });
@@ -269,7 +305,7 @@ export default function Clinics() {
         // a source that could not answer comes back as a 503 instead.
         const searched = body && typeof body.radius_km === "number" ? body.radius_km : SEARCH_RADIUS_KM;
         setStatus({
-          text: "No skin doctors are listed within " + searched + " km of this spot.",
+          text: originNote + "No skin doctors are listed within " + searched + " km of this spot.",
           kind: "err",
         });
       }
@@ -313,89 +349,91 @@ export default function Clinics() {
     }
   }
 
-  function onUseLocation() {
-    if (!navigator.geolocation) {
-      setStatus({
-        text: "This browser cannot share a location. Search for a dermatologist near you instead.",
-        kind: "err",
-      });
-      return;
-    }
-    setStatus({ text: "Finding skin doctors near you…", kind: "busy" });
+  async function onUseLocation() {
+    setStatus({ text: "Finding your location…", kind: "busy" });
     setLoading(true);
     setBusy(true);
 
-    // The first fix is often the coarse one (Wi-Fi/IP, hundreds of metres
-    // or worse) and GPS refines it over the next seconds. Watch briefly
-    // and search from the most accurate reading, stopping early once the
-    // fix is tight, so "near me" is centred on the visitor, not their ISP.
     let best = null;
-    let settled = false;
     let lastError = null;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      navigator.geolocation.clearWatch(watchId);
-      if (!best) {
-        setLoading(false);
-        setBusy(false);
-        // Name the actual failure: a blocked permission, a device that
-        // cannot fix its position, and a timeout need different actions,
-        // and one vague "not shared" message helps with none of them.
-        const code = lastError && lastError.code;
-        const text =
-          code === 1
-            ? "Location permission is blocked for this site. Tap the lock/tune icon in the address bar, allow Location, then try again — or type your area above."
-            : code === 2
-              ? "Your device could not determine its location. Turn on GPS/location services and Wi-Fi, then try again — or type your area above."
-              : "Finding your location timed out. Try again outdoors or near a window — or type your area above.";
-        setStatus({ text, kind: "err" });
-        if (placeInputRef.current) placeInputRef.current.focus();
-        return;
+    const consider = (position) => {
+      if (!best || position.coords.accuracy < best.coords.accuracy) best = position;
+    };
+
+    if (navigator.geolocation) {
+      // This is the sequence that worked in the old frontend, with one
+      // accuracy improvement: a fast fresh network fix first, then a
+      // high-accuracy GPS/Wi-Fi refinement whenever that first fix is
+      // coarser than 100 m. The previous watchPosition version could give
+      // up after 12 seconds while permission/GPS was still pending.
+      try {
+        consider(
+          await getPosition({ enableHighAccuracy: false, timeout: 10000, maximumAge: 0 })
+        );
+      } catch (error) {
+        lastError = error;
       }
+
+      const needsRefinement = !best || best.coords.accuracy > 100;
+      if (needsRefinement && !(lastError && lastError.code === 1)) {
+        setStatus({ text: "Refining your location for nearby clinics…", kind: "busy" });
+        try {
+          consider(
+            await getPosition({ enableHighAccuracy: true, timeout: 20000, maximumAge: 0 })
+          );
+          lastError = null;
+        } catch (error) {
+          if (!best) lastError = error;
+        }
+      }
+    }
+
+    if (best) {
       const { latitude, longitude, accuracy } = best.coords;
-      // Say how tight the fix is either way: distances are measured from
-      // this centre, and a silent ±20 km desktop fix reads as wrong clinics.
       const note =
         typeof accuracy === "number" && accuracy > 2000
           ? "Your browser's location is approximate (±" +
             Math.round(accuracy / 100) / 10 +
             " km), so distances may be off — type your area above for an exact centre. "
           : typeof accuracy === "number"
-            ? "Using your location (accurate to about ±" + Math.max(5, Math.round(accuracy)) + " m). "
-            : "";
-      search(latitude, longitude, note);
-    };
-    const watchId = navigator.geolocation.watchPosition(
-      (position) => {
-        if (!best || position.coords.accuracy < best.coords.accuracy) best = position;
-        if (position.coords.accuracy <= 75) finish();
-      },
-      (error) => {
-        lastError = error;
-        if (best) return;
-        if (error.code === 1) {
-          finish();
-          return;
-        }
-        // High-accuracy GPS failing is not the end: one coarse network
-        // fix still centres the search on the right neighbourhood, and
-        // the accuracy note will say how coarse it is.
-        navigator.geolocation.getCurrentPosition(
-          (position) => {
-            best = position;
-            finish();
-          },
-          (fallbackError) => {
-            lastError = fallbackError;
-            finish();
-          },
-          { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
-        );
-      },
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
-    );
-    setTimeout(finish, 12000);
+            ? "Using your location (accurate to about ±" +
+              Math.max(5, Math.round(accuracy)) +
+              " m). "
+            : "Using your shared location. ";
+      await search(latitude, longitude, note);
+      return;
+    }
+
+    // Old-frontend fallback: approximate IP location instead of a dead end.
+    // It is labelled approximate because clinics and Directions will start
+    // from that city-level centre, not from the visitor's exact position.
+    try {
+      const ipLocation = await getIpLocation();
+      const note =
+        "Exact location unavailable (" +
+        locationReason(lastError) +
+        "), so this uses your approximate IP location" +
+        (ipLocation.city ? " near " + ipLocation.city : "") +
+        ". Allow location or type your area for exact nearby clinics and directions. ";
+      await search(ipLocation.lat, ipLocation.lon, note);
+      return;
+    } catch {
+      // Fall through to the exact browser error below.
+    }
+
+    setLoading(false);
+    setBusy(false);
+    const code = lastError && lastError.code;
+    setStatus({
+      text:
+        code === 1
+          ? "Location permission is blocked for this site. Tap the lock/tune icon in the address bar, allow Location, then try again — or type your area above."
+          : code === 2
+            ? "Your device could not determine its location. Turn on GPS/location services and Wi-Fi, then try again — or type your area above."
+            : "Finding your location timed out. Try again outdoors or near a window — or type your area above.",
+      kind: "err",
+    });
+    if (placeInputRef.current) placeInputRef.current.focus();
   }
 
   const rows = result ? result.rows : [];

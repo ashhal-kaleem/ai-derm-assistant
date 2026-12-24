@@ -166,3 +166,29 @@
 .map-credit{position:absolute;right:6px;bottom:4px;margin:0;font-size:11px;color:#333;background:rgba(255,255,255,.82);padding:1px 5px;z-index:3}
 .tag-derm{background:#0a0a0a;color:var(--paper)}
 .btn-quiet{background:transparent;color:var(--ink);border-color:#bdb9ae;margin-left:8px}
+
+/* Live device camera. This restores the old frontend's getUserMedia flow
+   inside the current design; capture="environment" alone opens a gallery
+   picker on desktop browsers. */
+.camera-modal{position:fixed;inset:0;z-index:100;background:rgba(10,10,10,.94);color:var(--paper);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px}
+.camera-close{position:absolute;top:18px;right:22px;width:44px;height:44px;border:1.5px solid rgba(242,237,227,.55);border-radius:50%;background:transparent;color:var(--paper);font-size:30px;line-height:1;cursor:pointer}
+.camera-frame{position:relative;width:min(920px,100%);aspect-ratio:4/3;max-height:72vh;background:#000;overflow:hidden;border:1.5px solid rgba(242,237,227,.35)}
+.camera-video{width:100%;height:100%;object-fit:cover;display:block}
+.camera-video.mirrored{transform:scaleX(-1)}
+.camera-message{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:28px;font-size:19px;line-height:1.45;background:rgba(0,0,0,.45)}
+.camera-error{flex-direction:column;gap:22px}
+.camera-error-actions{display:flex;gap:14px;flex-wrap:wrap;justify-content:center}
+.camera-error-actions .btn.light{color:var(--paper);border-color:var(--paper)}
+.camera-controls{margin-top:24px;display:flex;align-items:center;gap:34px}
+.camera-switch{min-width:76px;padding:11px 14px;border:1.5px solid rgba(242,237,227,.55);background:transparent;color:var(--paper);font:inherit;font-size:16px;cursor:pointer}
+.camera-control-spacer{width:76px}
+.camera-shutter{width:68px;height:68px;border-radius:50%;border:4px solid var(--paper);background:#fff;box-shadow:0 0 0 2px #0a0a0a;cursor:pointer}
+.camera-shutter:disabled{opacity:.45;cursor:not-allowed}
+.camera-hint{margin-top:16px;font-size:15px;color:rgba(242,237,227,.72);text-align:center}
+@media(max-width:700px){
+  .camera-modal{padding:16px}
+  .camera-frame{aspect-ratio:3/4;max-height:68vh}
+  .camera-controls{gap:22px}
+  .camera-switch,.camera-control-spacer{width:68px;min-width:68px}
+  .camera-error-actions{flex-direction:column;width:100%}
+}

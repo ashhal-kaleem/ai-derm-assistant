@@ -36,9 +36,17 @@ export default function Scan({ navigate }) {
   const [status, setStatus] = useState({ text: "", kind: "" });
   const [analyzing, setAnalyzing] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraStarting, setCameraStarting] = useState(false);
+  const [cameraError, setCameraError] = useState("");
+  const [facingMode, setFacingMode] = useState("environment");
+  const [hasMultipleCameras, setHasMultipleCameras] = useState(false);
 
   const cameraRef = useRef(null);
   const galleryRef = useRef(null);
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const cameraRequestRef = useRef(0);
   const progressRef = useRef(null);
   const previewUrlRef = useRef(null);
   const aliveRef = useRef(true);
@@ -53,6 +61,151 @@ export default function Scan({ navigate }) {
       if (abortRef.current) abortRef.current.abort();
     };
   }, []);
+
+  function stopCameraStream() {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) videoRef.current.srcObject = null;
+  }
+
+  function closeCamera() {
+    cameraRequestRef.current += 1;
+    stopCameraStream();
+    setCameraOpen(false);
+    setCameraStarting(false);
+    setCameraError("");
+  }
+
+  async function startCamera(mode) {
+    const request = ++cameraRequestRef.current;
+    stopCameraStream();
+    setCameraStarting(true);
+    setCameraError("");
+
+    try {
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: mode },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+          },
+          audio: false,
+        });
+      } catch (error) {
+        if (error && (error.name === "NotAllowedError" || error.name === "SecurityError")) {
+          throw error;
+        }
+        // Some laptops reject facingMode/resolution constraints. The old
+        // frontend retried with any available camera; keep that behaviour.
+        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      }
+
+      if (request !== cameraRequestRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play().catch(() => {});
+      }
+
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        if (request === cameraRequestRef.current) {
+          setHasMultipleCameras(devices.filter((device) => device.kind === "videoinput").length > 1);
+        }
+      } catch {
+        // Camera switching is optional; the live preview is already running.
+      }
+    } catch (error) {
+      if (request !== cameraRequestRef.current) return;
+      setCameraError(
+        error && (error.name === "NotAllowedError" || error.name === "SecurityError")
+          ? "Camera permission was blocked. Allow camera access in your browser's site settings, then try again."
+          : error && (error.name === "NotFoundError" || error.name === "OverconstrainedError")
+            ? "No camera was found on this device."
+            : error && error.name === "NotReadableError"
+              ? "The camera is being used by another app. Close it and try again."
+              : "Couldn't open the camera."
+      );
+    } finally {
+      if (request === cameraRequestRef.current) setCameraStarting(false);
+    }
+  }
+
+  function openCamera() {
+    // `capture="environment"` alone is only a hint: desktop browsers ignore
+    // it and open the file/gallery picker. The old frontend used the live
+    // device camera through getUserMedia, so restore that as the primary
+    // path and keep the native capture input only as a fallback.
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.isSecureContext) {
+      if (cameraRef.current) cameraRef.current.click();
+      return;
+    }
+    setCameraError("");
+    setCameraOpen(true);
+  }
+
+  useEffect(() => {
+    if (cameraOpen) startCamera(facingMode);
+    // startCamera is intentionally driven by the modal/facing-mode state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cameraOpen, facingMode]);
+
+  useEffect(() => {
+    if (!cameraOpen) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") closeCamera();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // closeCamera only touches refs and state setters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cameraOpen]);
+
+  useEffect(
+    () => () => {
+      cameraRequestRef.current += 1;
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop());
+      }
+    },
+    []
+  );
+
+  function takeCameraPhoto() {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) return;
+
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    if (facingMode === "user") {
+      context.translate(canvas.width, 0);
+      context.scale(-1, 1);
+    }
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) {
+          setCameraError("Couldn't capture that photo. Please try again.");
+          return;
+        }
+        showFile(new File([blob], "camera-" + Date.now() + ".jpg", { type: "image/jpeg" }));
+        closeCamera();
+      },
+      "image/jpeg",
+      0.92
+    );
+  }
 
   function showFile(file) {
     if (!file) return;
@@ -184,23 +337,98 @@ export default function Scan({ navigate }) {
           accept="image/*"
           capture="environment"
           className="hidden"
-          onChange={(event) => showFile(event.target.files && event.target.files[0])}
+          onChange={(event) => {
+            showFile(event.target.files && event.target.files[0]);
+            event.target.value = "";
+          }}
         />
         <input
           type="file"
           ref={galleryRef}
           accept="image/*"
           className="hidden"
-          onChange={(event) => showFile(event.target.files && event.target.files[0])}
+          onChange={(event) => {
+            showFile(event.target.files && event.target.files[0]);
+            event.target.value = "";
+          }}
         />
         <div className="scan-btns">
-          <button className="btn" type="button" onClick={() => cameraRef.current.click()}>
+          <button className="btn" type="button" onClick={openCamera}>
             Take photo
           </button>
           <button className="btn light" type="button" onClick={() => galleryRef.current.click()}>
             Choose from gallery
           </button>
         </div>
+        {cameraOpen && (
+          <div className="camera-modal" role="dialog" aria-modal="true" aria-label="Device camera">
+            <button
+              className="camera-close"
+              type="button"
+              onClick={closeCamera}
+              aria-label="Close camera"
+            >
+              ×
+            </button>
+            <div className="camera-frame">
+              <video
+                ref={videoRef}
+                className={facingMode === "user" ? "camera-video mirrored" : "camera-video"}
+                playsInline
+                muted
+                autoPlay
+              />
+              {cameraStarting && <p className="camera-message">Opening camera…</p>}
+              {cameraError && (
+                <div className="camera-message camera-error">
+                  <p>{cameraError}</p>
+                  <div className="camera-error-actions">
+                    <button className="btn" type="button" onClick={() => startCamera(facingMode)}>
+                      Try again
+                    </button>
+                    <button
+                      className="btn light"
+                      type="button"
+                      onClick={() => {
+                        closeCamera();
+                        if (galleryRef.current) galleryRef.current.click();
+                      }}
+                    >
+                      Choose from gallery
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+            {!cameraError && (
+              <div className="camera-controls">
+                {hasMultipleCameras ? (
+                  <button
+                    className="camera-switch"
+                    type="button"
+                    onClick={() =>
+                      setFacingMode((mode) => (mode === "user" ? "environment" : "user"))
+                    }
+                    aria-label="Switch camera"
+                  >
+                    Switch
+                  </button>
+                ) : (
+                  <span className="camera-control-spacer" />
+                )}
+                <button
+                  className="camera-shutter"
+                  type="button"
+                  onClick={takeCameraPhoto}
+                  disabled={cameraStarting}
+                  aria-label="Take photo"
+                />
+                <span className="camera-control-spacer" />
+              </div>
+            )}
+            <p className="camera-hint">Hold the camera close to the skin area in good light.</p>
+          </div>
+        )}
       </div>
       <div>
         <p className="opt">ABOUT YOU (OPTIONAL)</p>

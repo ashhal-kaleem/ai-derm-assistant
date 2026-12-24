@@ -9,10 +9,11 @@
 // was right.
 import { clinics as backendClinics } from "./api.js";
 
+// kumi.systems and private.coffee are dead mirrors; listing them only made
+// the browser wait through failures before reaching the backend snapshot.
 const OVERPASS_URLS = [
   "https://overpass-api.de/api/interpreter",
-  "https://overpass.kumi.systems/api/interpreter",
-  "https://overpass.private.coffee/api/interpreter",
+  "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 ];
 const PHOTON_URL = "https://photon.komoot.io/api/";
 const PHOTON_TERMS = ["skin", "derma", "dermatologist", "laser", "cosmetic", "hospital", "clinic"];
@@ -150,7 +151,7 @@ async function searchPhoton(lat, lon, radiusKm, signal) {
 
 function buildOverpassQuery(lat, lon, radiusM) {
   const around = `(around:${radiusM},${lat},${lon})`;
-  return `[out:json][timeout:25];
+  return `[out:json][timeout:12];
 (
   nwr["healthcare"]${around};
   nwr["amenity"~"^(clinic|doctors|hospital)$"]${around};
@@ -159,23 +160,19 @@ out center tags;`;
 }
 
 async function queryOverpass(query, signal) {
-  let lastError;
-  for (const url of OVERPASS_URLS) {
-    try {
-      const response = await fetchWithTimeout(
-        url,
-        { method: "POST", body: new URLSearchParams({ data: query }) },
-        30000,
-        signal
-      );
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return await response.json();
-    } catch (error) {
-      if (signal && signal.aborted) throw error;
-      lastError = error;
-    }
-  }
-  throw lastError || new Error("Overpass unavailable");
+  // Race the mirrors: one busy instance must not serialise the whole search
+  // behind its timeout while the other could answer.
+  const attempts = OVERPASS_URLS.map(async (url) => {
+    const response = await fetchWithTimeout(
+      url,
+      { method: "POST", body: new URLSearchParams({ data: query }) },
+      15000,
+      signal
+    );
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.json();
+  });
+  return Promise.any(attempts);
 }
 
 function toPlaces(elements, lat, lon) {
@@ -239,19 +236,27 @@ export async function searchClinicsNear(lat, lon, radiusKm = 10, signal) {
   const radius = Math.min(Math.max(1, Number(radiusKm) || 10), 50);
   const searchKm = Math.max(radius, DERM_SEARCH_MIN_KM);
 
+  let photonPlaces = [];
   try {
-    const places = rank(toPlaces(await searchPhoton(lat, lon, searchKm, signal), lat, lon), radius);
-    if (places.length) {
-      return {
-        clinics: places,
-        radius_km: radius,
-        dermatology_radius_km: searchKm,
-        source: "photon",
-        attribution: "© OpenStreetMap contributors, ODbL 1.0",
-      };
-    }
+    photonPlaces = rank(toPlaces(await searchPhoton(lat, lon, searchKm, signal), lat, lon), radius);
   } catch (error) {
     if (signal && signal.aborted) throw error;
+  }
+
+  // Photon is name search: around Manawan it can return only far skin clinics
+  // and none of the hospitals 1-6 km away. The old list came from Overpass at
+  // the chosen radius, so top up whenever the within-radius list is thin.
+  // Far dermatologists stay in their separate section below; they no longer
+  // displace or outrank the nearby list.
+  const photonWithin = photonPlaces.filter((place) => place.distance_km <= radius).length;
+  if (photonWithin >= 6) {
+    return {
+      clinics: photonPlaces,
+      radius_km: radius,
+      dermatology_radius_km: searchKm,
+      source: "photon",
+      attribution: "© OpenStreetMap contributors, ODbL 1.0",
+    };
   }
 
   try {
@@ -259,18 +264,29 @@ export async function searchClinicsNear(lat, lon, radiusKm = 10, signal) {
       buildOverpassQuery(lat, lon, Math.round(radius * 1000)),
       signal
     );
-    const places = rank(toPlaces(data.elements || [], lat, lon), radius);
-    if (places.length) {
+    const overpassPlaces = toPlaces(data.elements || [], lat, lon);
+    const merged = rank([...photonPlaces, ...overpassPlaces], radius);
+    if (merged.length) {
       return {
-        clinics: places,
+        clinics: merged,
         radius_km: radius,
         dermatology_radius_km: searchKm,
-        source: "overpass",
+        source: photonPlaces.length ? "photon+overpass" : "overpass",
         attribution: "© OpenStreetMap contributors, ODbL 1.0",
       };
     }
   } catch (error) {
     if (signal && signal.aborted) throw error;
+  }
+
+  if (photonPlaces.length) {
+    return {
+      clinics: photonPlaces,
+      radius_km: radius,
+      dermatology_radius_km: searchKm,
+      source: "photon",
+      attribution: "© OpenStreetMap contributors, ODbL 1.0",
+    };
   }
 
   const body = await backendClinics(lat, lon, radius, signal);

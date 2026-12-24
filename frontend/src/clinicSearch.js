@@ -44,11 +44,16 @@ function haversineKm(lat1, lon1, lat2, lon2) {
 }
 
 function isDermatology(tags) {
+  const name = `${tags.name || ""} ${tags["name:en"] || ""}`.toLowerCase();
+  const strongName = DERM_STRONG.some((keyword) => name.includes(keyword));
+  // The name wins over a stray speciality tag: "Manji Dental & Healthcare
+  // Centre" is not a dermatologist even if OSM tags it dermatology, unless
+  // the name itself also says skin/derma/cutaneous.
+  if (NOT_DERM.test(name) && !strongName) return false;
   const speciality = `${tags["healthcare:speciality"] || ""};${tags.healthcare || ""}`.toLowerCase();
   if (speciality.includes("dermatolog")) return true;
-  const name = `${tags.name || ""} ${tags["name:en"] || ""}`.toLowerCase();
-  if (DERM_STRONG.some((keyword) => name.includes(keyword))) return true;
-  return DERM_WEAK.some((keyword) => name.includes(keyword)) && !NOT_DERM.test(name);
+  if (strongName) return true;
+  return DERM_WEAK.some((keyword) => name.includes(keyword));
 }
 
 function formatAddress(tags) {
@@ -222,10 +227,12 @@ function rank(places, radiusKm) {
         place.is_dermatology && place.distance_km <= Math.max(radiusKm, DERM_SEARCH_MIN_KM)
     )
     .slice(0, 6);
-  const general = unique.filter(
-    (place) => !place.is_dermatology && place.distance_km <= radiusKm && !NOT_DERM.test(place.name)
-  );
-  return [...dermatology, ...general].slice(0, MAX_RESULTS);
+  const general = unique
+    .filter(
+      (place) => !place.is_dermatology && place.distance_km <= radiusKm && !NOT_DERM.test(place.name)
+    )
+    .slice(0, MAX_RESULTS);
+  return [...dermatology, ...general];
 }
 
 export async function searchClinicsNear(lat, lon, radiusKm = 10, signal) {
@@ -249,7 +256,7 @@ export async function searchClinicsNear(lat, lon, radiusKm = 10, signal) {
 
   try {
     const data = await queryOverpass(
-      buildOverpassQuery(lat, lon, Math.round(searchKm * 1000)),
+      buildOverpassQuery(lat, lon, Math.round(radius * 1000)),
       signal
     );
     const places = rank(toPlaces(data.elements || [], lat, lon), radius);

@@ -203,6 +203,7 @@ export default function Clinics() {
   // late answer, if one still arrives, is ignored by sequence number. A slow
   // first search can no longer overwrite a newer one's list and map.
   const searchSeq = useRef(0);
+  const locatingRef = useRef(false);
   const abortRef = useRef(null);
 
   // The map box is sized by the grid and changes when the list grows, the
@@ -252,11 +253,18 @@ export default function Clinics() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const map = useMemo(
-    () =>
-      result ? computeMap(result.origin, result.rows, mapSize.width, mapSize.height) : null,
-    [result, mapSize]
-  );
+  const map = useMemo(() => {
+    if (!result) return null;
+    const nearbyRows = result.rows.filter(
+      (clinic) => typeof clinic.distance_km !== "number" || clinic.distance_km <= SEARCH_RADIUS_KM
+    );
+    return computeMap(
+      result.origin,
+      nearbyRows.length ? nearbyRows : result.rows,
+      mapSize.width,
+      mapSize.height
+    );
+  }, [result, mapSize]);
 
   async function search(lat, lon, originNote = "") {
     const seq = ++searchSeq.current;
@@ -292,15 +300,27 @@ export default function Clinics() {
         });
         return;
       }
-      const rows = (body && body.clinics) || [];
+      const foundRows = (body && body.clinics) || [];
+      const withinRows = foundRows.filter(
+        (clinic) => typeof clinic.distance_km !== "number" || clinic.distance_km <= SEARCH_RADIUS_KM
+      );
+      const outsideDermatologists = foundRows.filter(
+        (clinic) =>
+          clinic.is_dermatology &&
+          typeof clinic.distance_km === "number" &&
+          clinic.distance_km > SEARCH_RADIUS_KM
+      );
+      const rows = [...withinRows, ...outsideDermatologists];
       setResult({ body, rows, origin: { lat, lon } });
       if (rows.length) {
-        const dermCount = rows.filter((c) => c.is_dermatology).length;
+        const dermatologistsWithin = withinRows.filter((c) => c.is_dermatology).length;
         setSub(
           originNote +
-            (dermCount
-              ? "Dermatologists first (" + dermCount + " of " + rows.length + "), then other skin clinics."
-              : "Other skin clinics near you. No dermatologist was found in this radius.")
+            (dermatologistsWithin
+              ? "Dermatologists first within " + SEARCH_RADIUS_KM + " km, then other clinics."
+              : "No dermatologist is listed within " +
+                SEARCH_RADIUS_KM +
+                " km. These hospitals and clinics may have a skin OPD.")
         );
         // The radius on screen is the one the API actually searched, never the
         // one the page asked for: a list with a 30 km clinic under a "10 km"
@@ -313,11 +333,14 @@ export default function Clinics() {
         const fromSnapshot = rows.some((c) => c.from_snapshot);
         setStatus({
           text:
-            "Skin doctors within " +
-            dermatologyKm +
-            " km; other clinics within " +
+            "Within " +
             answeredKm +
             " km." +
+            (outsideDermatologists.length
+              ? " Nearest dermatologists outside that radius (up to " +
+                dermatologyKm +
+                " km) are listed below."
+              : "") +
             (fromSnapshot && body.data_snapshot
               ? " Some entries come from a bundled OSM snapshot (" +
                 body.data_snapshot +
@@ -381,6 +404,16 @@ export default function Clinics() {
   }
 
   async function onUseLocation() {
+    if (locatingRef.current) return;
+    locatingRef.current = true;
+    try {
+      await locateAndSearch();
+    } finally {
+      locatingRef.current = false;
+    }
+  }
+
+  async function locateAndSearch() {
     setStatus({ text: "Finding your location…", kind: "busy" });
     setLoading(true);
     setBusy(true);
@@ -582,8 +615,24 @@ export default function Clinics() {
                 bits.push(clinic.distance_km.toFixed(1) + " km away (straight line)");
               }
               if (clinic.address) bits.push(clinic.address);
+              const withinCount = rows.filter(
+                (row) =>
+                  typeof row.distance_km !== "number" || row.distance_km <= SEARCH_RADIUS_KM
+              ).length;
               return (
-                <div className="clinic" data-reveal data-pin={index + 1} key={index}>
+                <div key={index}>
+                  {index === 0 && withinCount > 0 && (
+                    <h2 className="clinic-section">Within {SEARCH_RADIUS_KM} km</h2>
+                  )}
+                  {index === withinCount && withinCount < rows.length && (
+                    <>
+                      <h2 className="clinic-section">Nearest dermatologists</h2>
+                      <p className="clinic-section-note">
+                        Outside your {SEARCH_RADIUS_KM} km radius.
+                      </p>
+                    </>
+                  )}
+                  <div className="clinic" data-reveal data-pin={index + 1}>
                   <div>
                     <h3>{clinic.name || "Skin clinic"}</h3>
                     {tagText && (
@@ -598,11 +647,12 @@ export default function Clinics() {
                       </p>
                     )}
                   </div>
-                  {directions && (
-                    <a className="dir" href={directions} target="_blank" rel="noopener">
-                      Directions &rarr;
-                    </a>
-                  )}
+                    {directions && (
+                      <a className="dir" href={directions} target="_blank" rel="noopener">
+                        Directions &rarr;
+                      </a>
+                    )}
+                  </div>
                 </div>
               );
             })}

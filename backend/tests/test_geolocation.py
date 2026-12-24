@@ -392,15 +392,31 @@ def test_a_point_outside_both_snapshots_never_touches_them(monkeypatch):
 
 
 def test_the_border_decides_which_bundle_covers_a_point():
-    """India and Pakistan each ship a bundle, and the outline inside the bundle
-    decides, not the coarse rectangle: Amritsar is in India, Lahore is in
-    Pakistan, and London has no bundle at all."""
+    """Pakistan ships the only bundle, and the outline inside it decides, not the
+    coarse rectangle: Lahore resolves, Amritsar across the border and Nagpur in
+    India do not, and neither does London."""
     from src.services import clinic_dataset
 
     assert clinic_dataset.for_point(31.5204, 74.3587).country == "pk"   # Lahore
-    assert clinic_dataset.for_point(31.6340, 74.8723).country == "in"   # Amritsar
-    assert clinic_dataset.for_point(21.1498134, 79.0820556).country == "in"  # Nagpur
+    assert clinic_dataset.for_point(31.6340, 74.8723) is None           # Amritsar
+    assert clinic_dataset.for_point(21.1498134, 79.0820556) is None     # Nagpur
     assert clinic_dataset.for_point(51.5074, -0.1278) is None           # London
+
+
+def test_an_indian_point_falls_to_the_live_tier(monkeypatch):
+    """India ships no bundle, so a point there is live-only: the live tier
+    answers it, and its failure is an outage rather than an empty area."""
+    from src.services import clinic_dataset
+
+    assert clinic_dataset.for_point(19.9975, 73.7898) is None  # Nashik
+    monkeypatch.setattr(
+        GeolocationService, "search_clinics",
+        lambda self, **kw: [_clinic("Live Skin Clinic", 19.99, 73.79, 0.9)],
+    )
+    result = GeolocationService().search(19.9975, 73.7898, 50)
+    assert result.source == geo.SOURCE_LIVE
+    assert result.snapshot is None
+    assert [c["name"] for c in result.clinics] == ["Live Skin Clinic"]
 
 
 def test_a_covered_point_answers_from_the_bundle_without_asking_the_live_tier(monkeypatch):

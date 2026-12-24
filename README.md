@@ -165,7 +165,7 @@ provider and no key to configure.
 |---|---|
 | Live source | [OpenStreetMap Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API), dermatology tags first and then general practice / family clinic names, `around:radius,lat,lon` |
 | Licence | Data is OSM-derived: © OpenStreetMap contributors, ODbL 1.0, printed with every result |
-| Bundled snapshot | `backend/data/pakistan_health_facilities.json.gz`, an ODbL extract of OpenStreetMap pulled straight from the Overpass API for the whole country (extracted 2026-12-23). A point inside Pakistan answers from the bundle first when the bundle has a full list; a thin bundle is topped up from the live tier and merged, and a bundle with nothing in the radius falls through to the live tier alone. `data_snapshot` carries the bundle's date |
+| Bundled snapshot | `backend/data/pakistan_health_facilities.json.gz`, an ODbL extract of OpenStreetMap pulled straight from the Overpass API for the whole country (extracted 2026-12-23). A point inside Pakistan answers from the bundle first when the bundle has a full list; a thin bundle is topped up from the live tier within a 2.5 s deadline and merged when it arrives, and a bundle with nothing in the radius falls through to the live tier alone. `data_snapshot` carries the bundle's date |
 
 Pakistan is the only country that ships a bundle today. Which countries ship is
 the `COUNTRIES` table in `backend/src/services/clinic_dataset.py`, and adding one

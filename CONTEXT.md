@@ -210,3 +210,8 @@ Every task follows a strict 4-step atomic verification cycle:
 - The bundled set is Pakistan alone again: `backend/data/india_health_facilities.json.gz` and the India row in `clinic_dataset.COUNTRIES` are deleted. The builder keeps its India recipe, so rebuilding is an export plus a row, no new code.
 - Trade-off to keep in view: a point outside Pakistan is live-only. When the public Overpass mirrors are down, that search is a 503, and inside Pakistan the bundle answers instantly. That asymmetry is exactly why the India bundle was restored on 2026-12-23 in the first place.
 - Tests: Lahore answers from the Pakistan bundle, Amritsar and Nagpur get no bundle, Nashik goes to the live tier with `snapshot: None`, London stays live-only.
+
+## 2026-12-24 The thin-bundle top-up gets a 2.5 s leash
+- Live report: Lahore 2.71 s and Multan 11.98 s against the deployed API while Karachi answered in 0.23 s. The thin-bundle top-up was waiting on the live tier's whole budget before answering, so a city with one or two bundled rows was slow again.
+- `SNAPSHOT_TOPUP_SECONDS = 2.5`: when the bundle has rows but fewer than 12, the live top-up is given at most 2.5 s. The bundle's rows are returned regardless; a top-up that misses the deadline neither delays nor changes the answer. A full bundle still answers alone, and an empty bundle still falls through to the live tier with the normal budget.
+- Tests: a one-row bundle (Multan) answers in under the leash with the top-up failing, and a full bundle (Lahore) never calls the live tier.

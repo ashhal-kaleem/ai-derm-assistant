@@ -330,7 +330,7 @@ export default function Clinics() {
           typeof body.dermatology_radius_km === "number"
             ? body.dermatology_radius_km
             : DERMATOLOGY_RADIUS_KM;
-        const fromSnapshot = rows.some((c) => c.from_snapshot);
+        const fromSnapshot = Boolean(body.data_snapshot);
         setStatus({
           text:
             "Within " +

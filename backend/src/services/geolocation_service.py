@@ -510,11 +510,12 @@ class GeolocationService:
     def search(self, lat: float, lon: float, radius_km: float = 25.0) -> ClinicSearchResult:
         """The bundled snapshot first where it covers the point, the live tier after.
 
-        A bundled country answers from its own snapshot: the lookup is in-process,
-        so a visitor in Pakistan or India waits microseconds instead of the live
-        tier's seconds. The live OpenStreetMap tier is asked only when the bundle
-        has nothing within the radius, so a covered city is fast and an uncovered
-        place still gets a live try. Outside every bundle the live tier is the only
+        A bundled country answers from its own snapshot when that snapshot has a
+        full list: the lookup is in-process, so a visitor in Pakistan or India
+        waits microseconds instead of the live tier's seconds. A thin snapshot
+        is topped up from live OpenStreetMap and merged, because one bundled
+        row must not hide the nearby hospitals the live map knows. Outside
+        every bundle the live tier is the only
         source, so its empty answer is final there and its failure is an outage,
         which the route turns into a 503 with the reason.
 
@@ -528,9 +529,10 @@ class GeolocationService:
         deadline = time.monotonic() + CLINIC_BUDGET_SECONDS
 
         dataset = clinic_dataset.for_point(lat, lon)
+        bundled: List[Dict[str, Any]] = []
         if dataset is not None:
             bundled = self._dedup(dataset.search(lat, lon, requested, MAX_RESULTS))
-            if bundled:
+            if len(bundled) >= MAX_RESULTS:
                 return ClinicSearchResult(
                     clinics=bundled,
                     source=SOURCE_SNAPSHOT,
@@ -539,13 +541,33 @@ class GeolocationService:
                     snapshot=dataset.snapshot,
                 )
 
+        # A thin snapshot must not block the live tier. Near Manawan, Lahore,
+        # the Pakistan bundle knew one general clinic within 10 km while live
+        # OpenStreetMap knew the hospital 1.0 km away and eleven more nearby
+        # places; returning the single bundled row made the list look empty.
         live, live_failure, live_radius = self._live_ladder(lat, lon, radii, deadline)
         if live:
+            merged = self._dedup([*live, *bundled])
+            merged.sort(
+                key=lambda clinic: (
+                    not clinic.get("is_dermatology"),
+                    clinic.get("distance_km", float("inf")),
+                )
+            )
             return ClinicSearchResult(
-                clinics=live,
+                clinics=merged[:MAX_RESULTS],
                 source=SOURCE_LIVE,
                 attribution=LIVE_ATTRIBUTION,
                 radius_km=live_radius,
+                snapshot=dataset.snapshot if dataset is not None and bundled else None,
+            )
+        if bundled:
+            return ClinicSearchResult(
+                clinics=bundled,
+                source=SOURCE_SNAPSHOT,
+                attribution=dataset.attribution,
+                radius_km=requested,
+                snapshot=dataset.snapshot,
             )
         if live_failure:
             # Nothing could answer: an outage, not an area without skin doctors.

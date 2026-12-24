@@ -258,13 +258,13 @@ def test_dental_name_beats_a_dermatology_tag():
 # ------------------------------------------------- the four plan points
 
 
-def test_frontend_asks_for_the_widest_radius():
-    """The page starts at 50 km; the API's maximum is 50 km."""
+def test_frontend_asks_for_the_nearby_radius():
+    """The page starts at the old frontend's 10 km nearby radius."""
     from pathlib import Path
 
     jsx = (Path(__file__).resolve().parents[2] / "frontend" / "src" / "views" / "Clinics.jsx").read_text()
-    assert "const SEARCH_RADIUS_KM = 50;" in jsx
-    assert "const SEARCH_RADIUS_KM = 10;" not in jsx
+    assert "const SEARCH_RADIUS_KM = 10;" in jsx
+    assert "const SEARCH_RADIUS_KM = 50;" not in jsx
 
 
 def test_result_view_prints_the_answered_radius():
@@ -465,3 +465,34 @@ def test_a_general_clinic_stays_in_the_fill_tier():
         pytest.skip("India bundle not present")
     names = [row[0].lower() for row in dataset.general]
     assert any("primary health" in n or "clinic" in n for n in names), "the fill tier is not empty"
+
+
+def test_a_thin_snapshot_is_topped_up_from_the_live_tier(monkeypatch):
+    """Manawan, Lahore: the bundle knew one clinic within 10 km, live OSM knew
+    the hospital 1.0 km away. The single bundled row must not end the search."""
+    from src.services import clinic_dataset
+
+    class _ThinBundle:
+        snapshot = "2026-12-23"
+        attribution = "© OpenStreetMap contributors, ODbL 1.0"
+
+        def search(self, lat, lon, radius_km, limit):
+            return [_clinic("SAIF CLINIC - DR SAJAWAL SAIF", 31.56341, 74.41951, 5.5)]
+
+    monkeypatch.setattr(clinic_dataset, "for_point", lambda lat, lon: _ThinBundle())
+    monkeypatch.setattr(
+        GeolocationService,
+        "search_clinics",
+        lambda self, **kw: [
+            _clinic("THQ Manawan", 31.58, 74.41, 1.0),
+            _clinic("Ghurki Hospital", 31.59, 74.42, 3.1),
+        ],
+    )
+    result = GeolocationService().search(31.585, 74.405, 10)
+    assert result.source == geo.SOURCE_LIVE
+    assert result.snapshot == "2026-12-23"
+    assert [c["name"] for c in result.clinics] == [
+        "THQ Manawan",
+        "Ghurki Hospital",
+        "SAIF CLINIC - DR SAJAWAL SAIF",
+    ]

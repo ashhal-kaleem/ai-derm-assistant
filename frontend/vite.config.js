@@ -18,6 +18,17 @@ export default defineConfig(({ mode, command }) => {
     apiBaseUrl = "https://api.example.invalid";
   }
 
+  // Vercel preview deployments build in production mode, but the API env
+  // var is set for Production only, so every branch preview failed its
+  // build (and emailed about it). A preview talking to the production
+  // backend is the useful behaviour anyway - the backend CORS regex
+  // already covers this project's preview aliases - and the origin is
+  // public, it ships in the production bundle. Production itself still
+  // fails below when the variable is missing.
+  if (!apiBaseUrl && process.env.VERCEL_ENV === "preview") {
+    apiBaseUrl = "https://ai-derm-assistant-api.vercel.app";
+  }
+
   // A production build without the API URL would deploy green and fail every
   // scan in the visitor's browser. Fail the build instead, where it is seen.
   // Previewing an already-built dist/ is not a build, so it is exempt.

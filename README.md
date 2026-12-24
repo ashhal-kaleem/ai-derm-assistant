@@ -75,7 +75,7 @@ FastAPI backend (Vercel serverless, Python 3.12)
   ├─ ONNX Runtime inference (v3 ensemble / compact INT8 / remote worker)
   ├─ Groq educational summary (static knowledge-card fallback)
   ├─ Supabase Auth + Postgres + Storage (scan history)
-  ├─ Clinic search: OpenStreetMap Overpass, plus a bundled India snapshot (cached)
+  ├─ Clinic search: OpenStreetMap Overpass, plus a bundled Pakistan snapshot (cached)
   └─ ReportLab PDF report generation
 ```
 
@@ -101,7 +101,7 @@ headers, and request-id access logs that never log bodies or query strings.
 | `POST /clinical-summary` | Plain-language educational summary for a result |
 | `POST /report` | PDF report for a result |
 | `GET/POST /history`, `GET /history/lesions`, `GET /history/{lesion_id}` | Longitudinal lesion history (Supabase Auth) |
-| `GET /clinics` | Nearby dermatology clinics from OpenStreetMap Overpass, with a bundled India snapshot behind it inside India |
+| `GET /clinics` | Nearby dermatology clinics from OpenStreetMap Overpass, with a bundled Pakistan snapshot answering first inside Pakistan |
 | `POST /feedback`, `GET /feedback/summary` | Result feedback; summary is admin-only |
 
 ## Run it locally
@@ -165,14 +165,16 @@ and no key to configure.
 |---|---|
 | Live source | [OpenStreetMap Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API), dermatology tags first and then general practice / family clinic names, `around:radius,lat,lon` |
 | Licence | Data is OSM-derived: © OpenStreetMap contributors, ODbL 1.0, printed with every result |
-| Bundled snapshots | One ODbL extract per covered country, in `backend/data/`: `pakistan_health_facilities.json.gz` (Overpass extraction, 2026-12-23) and `india_health_facilities.json.gz` (2026-10-09). A point inside a covered country is answered from its bundle first and the live tier is asked only when the bundle has nothing within the radius; `data_snapshot` carries the date of the bundle that answered |
+| Bundled snapshot | `backend/data/pakistan_health_facilities.json.gz`, an ODbL extract of OpenStreetMap pulled straight from the Overpass API for the whole country (extracted 2026-12-23). A point inside Pakistan is answered from the bundle first and the live tier is asked only when the bundle has nothing within the radius; `data_snapshot` carries the bundle's date |
 
-Which countries ship a bundle is the `COUNTRIES` table in
-`backend/src/services/clinic_dataset.py`, and adding one is a bundle from the
-builder plus a row there. A covered point answers from its bundle in
-microseconds and only falls to the live tier when the bundle has nothing within
-the radius. A point outside every bundle never reads one: the live tier is the
-only source there, so its empty answer is final and its failure is an outage. A failure is never reported as an empty area: when no mirror
+Pakistan is the only country that ships a bundle today. Which countries ship is
+the `COUNTRIES` table in `backend/src/services/clinic_dataset.py`, and adding one
+is a bundle from the builder plus a row there. A covered point answers from its
+bundle in microseconds and only falls to the live tier when the bundle has
+nothing within the radius. A point outside every bundle never reads one: the
+live tier is the only source there, so its empty answer is final and its failure
+is an outage, which is the cost of shipping one country's bundle rather than
+two. A failure is never reported as an empty area: when no mirror
 can answer, the route returns 503 with the reason (busy, broken or unreachable)
 and the page says the map service is unavailable rather than "no skin doctors
 here".

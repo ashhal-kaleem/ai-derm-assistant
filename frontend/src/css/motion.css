@@ -409,6 +409,42 @@ nav a.active {
   font-variant-numeric: tabular-nums;
 }
 
+/* 12. Spotlight. A soft light follows the pointer across a clinic card. Fine
+ * pointers only: a touch screen has no hover, so nothing is attached there and
+ * the card keeps the flat hover it always had. The light sits under the text
+ * (z-index 0 with the content raised), so it never dims the clinic's name. */
+.clinic {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.clinic::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    260px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(17, 17, 17, 0.085),
+    rgba(17, 17, 17, 0) 70%
+  );
+  transition: opacity 220ms ease;
+}
+
+.clinic > * {
+  position: relative;
+  z-index: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .clinic:hover::before {
+    opacity: 1;
+  }
+}
+
 /* Anyone who asked their device for less motion gets none of this. */
 @media (prefers-reduced-motion: reduce) {
   .view-enter,
@@ -432,6 +468,12 @@ nav a.active {
   .ai-summary,
   .ai-summary-pending {
     animation: none !important;
+  }
+
+  /* A light that follows the pointer is motion too, so it is not drawn; the
+   * plain card is what remains. */
+  .clinic::before {
+    display: none;
   }
 
   /* Reduced motion must not leave the heading invisible: the words carry

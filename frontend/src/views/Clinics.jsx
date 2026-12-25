@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { clinics as fetchClinics, geocode, reverseGeocode } from "../api.js";
-import { reveal } from "../motion.js";
+import { reveal, spotlight } from "../motion.js";
 
 // The list splits at 10 km so "near me" keeps meaning near me, while the search
 // itself asks Google for 25 km: skin doctors are sparse, and the nearest ones
@@ -155,6 +155,10 @@ export default function Clinics() {
   useEffect(() => {
     if (result && listRef.current) reveal(listRef.current);
   }, [result]);
+
+  // The pointer lights the card it is over. Attached once to the list, so
+  // every result set is covered without re-attaching per card.
+  useEffect(() => spotlight(listRef.current), []);
 
   // A page load never searches on its own. A city that arrives before the
   // visitor asks for anything reads as the page's own answer, and when that

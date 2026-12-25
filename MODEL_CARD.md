@@ -20,8 +20,11 @@
   apply only when `model_mode` is `full_ensemble`. Serving variants report
   their own mode and carry their own measured metrics below:
   `full_ensemble_selective_int8` (ConvNeXt dynamic INT8 + EffNet fp32 +
-  EVA02 INT8, the production worker variant since 2026-12-25) and
-  `compact` (EVA02 INT8 only, `degraded: true`). Neither variant may be
+  EVA02 INT8; deployed 2026-12-25 but its production smoke test failed —
+  worker idle memory 452 MB of the 512 MB limit, process killed during
+  inference — so it is not the production variant) and `compact`
+  (EVA02 INT8 only, `degraded: true`, the production fallback restored
+  2026-12-25). Neither variant may be
   presented with the full-ensemble metrics.
 
 ## Intended use
@@ -85,11 +88,15 @@ Free hosting cannot hold the fp32 ensemble: Vercel serverless measured
 held-out split (n=1,975, same TTA/temperature/threshold). Both failed a
 pre-set gate of at most 0.01 drop in accuracy, macro F1, and melanoma
 recall versus the fp32 configuration — macro F1 fell ~0.05 in each,
-driven by rare-class recall (df 0.27, akiec ~0.50). Production serves
-the selective variant anyway because it beats compact mode on every
-metric and keeps melanoma recall above the fp32 configuration; it is
-labelled `dermassist-v3-ensemble-selint8` /
-`full_ensemble_selective_int8` so it never claims the metrics above.
+driven by rare-class recall (df 0.27, akiec ~0.50). The selective variant was deployed on 2026-12-25 because it beats
+compact mode on every metric, but its production smoke test failed:
+idle memory 452 MB on the 512 MB worker, sampled 486 MB during
+inference, process killed and restarted mid-request (no response in
+110 s). Production therefore fell back to compact EVA02-only, the
+configuration that served scans until 2026-12-22. The selective
+variant remains labelled `dermassist-v3-ensemble-selint8` /
+`full_ensemble_selective_int8` so it never claims the metrics above;
+serving it needs a host with more memory or lazy per-member loading.
 
 | Variant | Weights | Accuracy | Macro F1 | Mel recall | Malignant AUC | ECE |
 |---|---|---|---|---|---|---|

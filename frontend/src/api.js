@@ -260,12 +260,3 @@ export async function clinics(lat, lon, radiusKm, signal) {
   }
   return response.json();
 }
-
-
-// Fire-and-forget backend wake-up. The scan page calls this on mount so
-// the serverless function and model load overlap the visitor choosing a
-// photo, instead of stacking onto the prediction itself.
-export function warmup() {
-  if (!BASE) return;
-  fetch(BASE + "/health").catch(() => {});
-}

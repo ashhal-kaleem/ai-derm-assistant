@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { downscale, predict, warmup } from "../api.js";
+import { downscale, predict } from "../api.js";
 import { getScan, setScan } from "../state.js";
 import { startProgress } from "../motion.js";
 
@@ -54,7 +54,6 @@ export default function Scan({ navigate }) {
 
   useEffect(() => {
     aliveRef.current = true;
-    warmup();
     return () => {
       aliveRef.current = false;
       // Leaving mid-scan cancels the request instead of yanking the visitor
@@ -254,10 +253,7 @@ export default function Scan({ navigate }) {
     const giveUp = setTimeout(() => controller.abort(), 120000);
 
     try {
-      // Always shrink to 1024px before upload: the model resizes to 448
-      // anyway, and a full-resolution phone photo is megabytes of upload
-      // and decode time for zero prediction benefit.
-      let file = await downscale(selected, 1024, 0.88);
+      let file = selected.size > MAX_BYTES ? await downscale(selected) : selected;
       if (file.size > MAX_BYTES) {
         // One gentler pass for photos that are still over the limit, rather
         // than sending them to a certain 413.

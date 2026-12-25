@@ -46,8 +46,20 @@ class InferenceService:
     MAX_GREEN_UNCERTAINTY = 0.40
     BENIGN_CODES = frozenset({"bkl", "df", "nv", "vasc"})
 
-    def predict(self, image: Image.Image, metadata: Optional[Dict[str, Any]] = None) -> PredictionResult:
-        """Execute full inference pipeline on a PIL RGB image (+ optional age/sex/anatomical_site)."""
+    def predict(
+        self,
+        image: Image.Image,
+        metadata: Optional[Dict[str, Any]] = None,
+        include_heatmap: bool = True,
+    ) -> PredictionResult:
+        """Execute full inference pipeline on a PIL RGB image (+ optional age/sex/anatomical_site).
+
+        include_heatmap=False skips the occlusion passes, which measured
+        ~69% of compact-mode prediction time on 1 CPU (6.9 s of 10.0 s
+        local, 2026-12-25): the result returns first and the client
+        fetches the heatmap from /heatmap afterwards. Prediction maths
+        are identical either way.
+        """
         start_time = time.perf_counter()
 
         # 1. Forward pass: v3 ensemble / compact INT8 / remote worker
@@ -123,14 +135,14 @@ class InferenceService:
             routing_zone = "yellow"
         
         # 6. Generate occlusion-sensitivity explainability heatmap overlay
-        rgb_array = np.array(image.convert("RGB"), dtype=np.uint8)
-        activation_map = (
-            precomputed_saliency
-            if precomputed_saliency is not None
-            else self.engine.occlusion_map(image, metadata, top_idx)
-        )
-        overlay_rgb = generate_occlusion_overlay(rgb_array, activation_map)
-        heatmap_png = image_to_jpeg_bytes(overlay_rgb)
+        heatmap_png = None
+        if include_heatmap:
+            if precomputed_saliency is not None:
+                rgb_array = np.array(image.convert("RGB"), dtype=np.uint8)
+                overlay_rgb = generate_occlusion_overlay(rgb_array, precomputed_saliency)
+                heatmap_png = image_to_jpeg_bytes(overlay_rgb)
+            else:
+                heatmap_png = self.heatmap_jpeg(image, metadata, top_prob.code)
         
         return PredictionResult(
             top_class=top_prob.code,
@@ -148,3 +160,17 @@ class InferenceService:
             saliency_heatmap_bytes=heatmap_png,
             clinical_summary=None,
         )
+
+
+    def heatmap_jpeg(
+        self,
+        image: Image.Image,
+        metadata: Optional[Dict[str, Any]],
+        target_class: str,
+    ) -> bytes:
+        """Occlusion heatmap overlay JPEG for one class (explainability only)."""
+        target_idx = CLASS_NAMES.index(target_class)
+        activation_map = self.engine.occlusion_map(image, metadata, target_idx)
+        rgb_array = np.array(image.convert("RGB"), dtype=np.uint8)
+        overlay_rgb = generate_occlusion_overlay(rgb_array, activation_map)
+        return image_to_jpeg_bytes(overlay_rgb)

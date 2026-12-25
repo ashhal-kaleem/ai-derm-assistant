@@ -239,7 +239,7 @@ export default function Scan({ navigate }) {
 
     setAnalyzing(true);
     setStatus({
-      text: "Analysing the photo. This usually takes about 15 seconds; the first scan after a quiet period can take longer while the service wakes up.",
+      text: "Analysing the photo. This usually takes a few seconds; the first scan after a quiet period can take longer while the service wakes up.",
       kind: "busy",
     });
     const stopProgress = startProgress(progressRef.current);
@@ -259,18 +259,18 @@ export default function Scan({ navigate }) {
         // than sending them to a certain 413.
         file = await downscale(file, 1024, 0.8);
       }
-      const result = await predict(
-        file,
-        {
-          age: ageValue,
-          sex: sex ? sex.toLowerCase() : "",
-          site,
-          familyHistory: family === "Yes" ? true : family === "No" ? false : null,
-        },
-        controller.signal
-      );
+      const options = {
+        age: ageValue,
+        sex: sex ? sex.toLowerCase() : "",
+        site,
+        familyHistory: family === "Yes" ? true : family === "No" ? false : null,
+      };
+      const result = await predict(file, options, controller.signal);
       if (!aliveRef.current) return;
-      setScan({ result, photo: previewUrlRef.current });
+      // Keep the uploaded file and options so the result page can fetch
+      // the heatmap (and, for the PDF, the summary) after showing the
+      // prediction. In memory only, like the rest of the scan state.
+      setScan({ result, photo: previewUrlRef.current, file, options });
       navigate("/result");
     } catch (err) {
       if (!aliveRef.current) return;

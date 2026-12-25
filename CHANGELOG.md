@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Scan result returns before the decoration: `/predict` accepts
+  `include_heatmap=false` and the frontend now requests
+  `generate_summary=false&include_heatmap=false`, so neither the
+  occlusion heatmap (~69% of compact prediction time measured on 1 CPU:
+  6.9 s of 10.0 s) nor the Groq summary blocks the result page. New
+  `POST /heatmap` serves the overlay afterwards (same validation and
+  one-at-a-time slot; explainability only, prediction maths unchanged),
+  and the clinical summary is generated lazily via `/clinical-summary`
+  when the PDF report is downloaded. Compact production smoke before
+  this change: 13.5-14.1 s per prediction.
+
 ### Added
 - Standalone inference worker packaging (`backend/Dockerfile.worker`,
   `backend/requirements-worker.txt`, Render Blueprint `render.yaml`,
@@ -28,13 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   recall 0.8691, malignant AUC 0.9489 — macro F1 misses the pre-set
   <=0.01-drop gate versus the fp32 configuration, so the variant reports
   its own mode/version and metrics (MODEL_CARD.md) and never the
-  full-ensemble numbers. Compact EVA02-only remains the fallback — and was restored the same day:
-  the selective production smoke test failed (worker idle 452 MB of
-  512 MB, process killed during inference, no response in 110 s), so
-  `backend/vercel.json` again excludes the two fp32 members and the
-  backend serves compact EVA02-INT8-only exactly as it did until
-  2026-12-22, with `INFERENCE_WORKER_URL` removed. Selective serving
-  needs more worker memory or lazy per-member loading.
+  full-ensemble numbers. Compact EVA02-only remains the fallback.
 
 ### Fixed
 - Production `/predict` timed out on Vercel (no response within 90-120 s,

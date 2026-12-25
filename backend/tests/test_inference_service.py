@@ -116,3 +116,31 @@ def test_compact_int8_mode_runs_without_full_ensemble(tmp_path):
     # The occlusion grid is 3x3 since the heatmap cost was cut by a third;
     # the prediction itself is unchanged (verified bit-identical on live photos).
     assert occ.shape == (3, 3)
+
+
+def test_predict_without_heatmap_skips_occlusion():
+    """include_heatmap=False must not run occlusion (most of scan time)
+    and must return the identical prediction."""
+    class _NoOcclusionEngine(_FixedEngine):
+        def occlusion_map(self, image, metadata, target_idx):
+            raise AssertionError("occlusion must not run when heatmap is deferred")
+
+    probs = [0.01, 0.01, 0.03, 0.01, 0.01, 0.90, 0.03]
+    image = Image.fromarray(np.full((128, 128, 3), 180, dtype=np.uint8))
+    service = InferenceService(engine=_NoOcclusionEngine(probs), temperature=1.0)
+    result = service.predict(image, include_heatmap=False)
+    assert result.top_class == "nv"
+    assert result.saliency_heatmap_bytes is None
+
+    with_heatmap = InferenceService(engine=_FixedEngine(probs), temperature=1.0).predict(image)
+    assert with_heatmap.top_class == result.top_class
+    assert with_heatmap.calibrated_confidence == result.calibrated_confidence
+    assert with_heatmap.saliency_heatmap_bytes
+
+
+def test_heatmap_jpeg_standalone():
+    probs = [0.01, 0.01, 0.03, 0.01, 0.01, 0.90, 0.03]
+    image = Image.fromarray(np.full((128, 128, 3), 180, dtype=np.uint8))
+    service = InferenceService(engine=_FixedEngine(probs), temperature=1.0)
+    jpeg = service.heatmap_jpeg(image, None, "nv")
+    assert jpeg[:2] == b"\xff\xd8"  # JPEG magic

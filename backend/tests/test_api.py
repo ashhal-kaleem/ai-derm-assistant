@@ -146,3 +146,13 @@ def test_predict_summary_never_reads_calmer_than_the_badge():
         assert phrase not in lowered, f"reassuring absolute in a {zone} note: {phrase}"
     assert zone in lowered, f"note does not name the displayed tier {zone}"
     assert validate_summary(note, zone), f"note failed validation for tier {zone}: {note}"
+
+
+def test_heatmap_endpoint_rejects_unknown_class():
+    img = Image.new("RGB", (224, 224), color=(180, 100, 80))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG")
+    buf.seek(0)
+    files = {"file": ("test_lesion.jpg", buf, "image/jpeg")}
+    response = client.post("/heatmap", files=files, data={"target_class": "not-a-class"})
+    assert response.status_code == 400

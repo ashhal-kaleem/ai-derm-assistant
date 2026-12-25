@@ -34,6 +34,10 @@ class PredictionResponse(BaseModel):
     model_version: str = "unknown"
 
 
+class HeatmapResponse(BaseModel):
+    heatmap_b64: str
+
+
 class ClinicalSummaryRequest(BaseModel):
     top_class: str
     top_name: str

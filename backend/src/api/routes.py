@@ -27,6 +27,7 @@ from src.api.schemas import (
     GeocodeResponse,
     ClinicalSummaryRequest,
     ClinicalSummaryResponse,
+    HeatmapResponse,
     ClinicItem,
     ClinicSearchResponse,
     CreateHistoryRequest,
@@ -174,6 +175,7 @@ async def predict_lesion(
     file: UploadFile = File(..., description="Dermatoscopic skin lesion image file (JPEG/PNG)"),
     generate_summary: bool = Query(True, description="Whether to generate Groq LPU clinical advice"),
     save_to_cloud: bool = Query(True, description="Persist image and prediction to Supabase Cloud"),
+    include_heatmap: bool = Query(True, description="Compute the occlusion heatmap inline; false returns the prediction first and the client fetches /heatmap after"),
     age: Optional[int] = Form(None, ge=1, le=120, description="Optional patient age (1-120)"),
     sex: Optional[str] = Form(None, description="Optional patient biological sex ('male', 'female', 'other')"),
     anatomical_site: Optional[str] = Form(None, max_length=64, description="Optional lesion anatomical location"),
@@ -249,7 +251,7 @@ async def predict_lesion(
     try:
         # One model run at a time keeps the instance inside its memory limit.
         async with prediction_slot():
-            prediction = await run_in_threadpool(inference_service.predict, image, model_metadata)
+            prediction = await run_in_threadpool(inference_service.predict, image, model_metadata, include_heatmap)
     except HTTPException:
         raise
     except Exception:
@@ -546,6 +548,62 @@ def geocode_place(q: str = Query(..., min_length=2, max_length=120, description=
     if not match:
         raise HTTPException(status_code=404, detail="Could not find that place.")
     return GeocodeResponse(**match)
+
+
+
+@router.post("/heatmap", response_model=HeatmapResponse, tags=["Inference"], dependencies=[Depends(enforce_rate_limit)])
+async def heatmap_endpoint(
+    file: UploadFile = File(..., description="Same lesion image sent to /predict"),
+    target_class: str = Form(..., description="Class code the heatmap explains, from the /predict result"),
+    age: Optional[int] = Form(None, ge=1, le=120),
+    sex: Optional[str] = Form(None),
+    anatomical_site: Optional[str] = Form(None, max_length=64),
+    inference_service: InferenceService = Depends(get_inference_service),
+):
+    """Occlusion heatmap on its own, so /predict can return the result first.
+
+    The occlusion passes are most of compact-mode prediction time; the
+    client shows the prediction, then calls this for the overlay. Same
+    validation and one-at-a-time slot as /predict. Explainability only:
+    nothing here changes the prediction.
+    """
+    if target_class not in CLASS_NAMES:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unknown target_class.")
+    if not file.content_type or not file.content_type.startswith("image/"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid file type. Please upload a valid image (JPEG/PNG).")
+    max_bytes = get_settings().MAX_UPLOAD_SIZE_MB * 1024 * 1024
+    contents = await file.read(max_bytes + 1)
+    is_valid, validation_err = validate_image_payload(contents, max_bytes=max_bytes)
+    if not is_valid:
+        code = status.HTTP_413_CONTENT_TOO_LARGE if validation_err and "exceeds" in validation_err else status.HTTP_400_BAD_REQUEST
+        raise HTTPException(status_code=code, detail=validation_err or "Invalid image payload.")
+    try:
+        raw_img = Image.open(io.BytesIO(contents))
+        raw_img.draft("RGB", (MAX_IMAGE_SIDE, MAX_IMAGE_SIDE))
+        image = ImageOps.exif_transpose(raw_img)
+        image.thumbnail((MAX_IMAGE_SIDE, MAX_IMAGE_SIDE), Image.Resampling.BILINEAR)
+    except Exception:
+        logger.exception("Failed to decode image")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Failed to decode image. Please ensure it is a valid, uncorrupted JPEG/PNG image.")
+    patient_meta = build_patient_metadata(age, sex, anatomical_site)
+    model_metadata: Dict[str, Any] = {
+        "age": patient_meta.get("age"),
+        "sex": patient_meta.get("sex"),
+        "anatomical_site": patient_meta.get("anatomical_site"),
+    }
+    try:
+        async with prediction_slot():
+            heatmap_png = await run_in_threadpool(
+                inference_service.heatmap_jpeg, image, model_metadata, target_class
+            )
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Heatmap failed")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Heatmap generation failed. Please try again later.")
+    return HeatmapResponse(
+        heatmap_b64="data:image/jpeg;base64," + base64.b64encode(heatmap_png).decode("utf-8")
+    )
 
 
 @router.post("/clinical-summary", response_model=ClinicalSummaryResponse, tags=["Advisory"], dependencies=[Depends(enforce_rate_limit)])

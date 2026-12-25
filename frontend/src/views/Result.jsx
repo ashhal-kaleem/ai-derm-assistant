@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { photoDataUrl, report } from "../api.js";
+import { clinicalSummary, heatmap as fetchHeatmap, photoDataUrl, report } from "../api.js";
 import { getScan } from "../state.js";
 import {
   ABSTAIN,
@@ -15,6 +15,10 @@ export default function Result({ navigate }) {
   const [scan] = useState(() => getScan());
   const [status, setStatus] = useState({ text: "", kind: "" });
   const [downloading, setDownloading] = useState(false);
+  const [heatmapB64, setHeatmapB64] = useState(
+    () => (scan && scan.result && scan.result.heatmap_b64) || null
+  );
+  const [heatmapPending, setHeatmapPending] = useState(false);
 
   // A result only exists after a scan, so a cold visit goes back to the start.
   useEffect(() => {
@@ -41,9 +45,30 @@ export default function Result({ navigate }) {
   // Only an inline image the API generated belongs in this <img>; anything
   // else (an external URL, a script scheme) is dropped, not rendered.
   const heatmap =
-    typeof result.heatmap_b64 === "string" && result.heatmap_b64.startsWith("data:image/")
-      ? result.heatmap_b64
+    typeof heatmapB64 === "string" && heatmapB64.startsWith("data:image/")
+      ? heatmapB64
       : null;
+
+  // The prediction arrived without a heatmap so the result could show
+  // first (occlusion is most of the scan time). Fetch the overlay now;
+  // if it fails, the result stands without it.
+  useEffect(() => {
+    if (!scan || heatmapB64 || !scan.file || !result.predicted_class) return;
+    let alive = true;
+    setHeatmapPending(true);
+    fetchHeatmap(scan.file, scan.options, result.predicted_class)
+      .then((b64) => {
+        if (alive && b64) setHeatmapB64(b64);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setHeatmapPending(false);
+      });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function downloadPdf(event) {
     event.preventDefault();
@@ -51,7 +76,16 @@ export default function Result({ navigate }) {
     setDownloading(true);
     setStatus({ text: "Preparing the report…", kind: "busy" });
     try {
-      const body = await report(result, await photoDataUrl(scan.photo));
+      // The summary is generated here, at download time, instead of
+      // blocking every scan on it. An abstention already carries its
+      // guidance text from /predict; a failed summary just omits the
+      // section, as before.
+      let reportResult = { ...result, heatmap_b64: heatmapB64 || result.heatmap_b64 };
+      if (!reportResult.llm_explanation && result.is_actionable !== false) {
+        const summary = await clinicalSummary(result, scan.options).catch(() => null);
+        if (summary) reportResult = { ...reportResult, llm_explanation: summary };
+      }
+      const body = await report(reportResult, await photoDataUrl(scan.photo));
       if (!body || typeof body.pdf_b64 !== "string" || !body.pdf_b64) {
         throw new Error("The report could not be created.");
       }
@@ -108,7 +142,7 @@ export default function Result({ navigate }) {
         </div>
         <div>
           {heatmap && <img id="result-heat" src={heatmap} alt="Heatmap of where the AI looked" />}
-          <p className="cap">Where the AI looked</p>
+          <p className="cap">{heatmapPending && !heatmap ? "Preparing heatmap…" : "Where the AI looked"}</p>
         </div>
         <div className="meaning" id="meaning">
           <h3 data-reveal>What this means</h3>

@@ -1,7 +1,7 @@
 /* Motion layer.
  *
  * Everything here is additive: remove this file and the site still works and
- * still reads correctly. Nothing moves for longer than 400ms, and the whole
+ * still reads correctly. Entrances finish inside about a second, and the whole
  * layer is disabled when the visitor asks for reduced motion.
  */
 
@@ -157,8 +157,9 @@
 }
 
 .js #result-heat:not(.hidden) {
+  /* No delay: result and heatmap arrive together (owner decision
+     2026-12-25); a staggered heatmap read as "late". */
   animation: fade-up 380ms ease both;
-  animation-delay: 220ms;
 }
 
 .js #result-photo:not(.hidden) {
@@ -269,6 +270,163 @@ nav a.active {
   background: rgba(0, 0, 0, 0.025);
 }
 
+
+/* 8. Probability bars grow to their value, staggered top to bottom. The
+ * inline width stays the true value; scaleX only animates into it, so
+ * no-JS / reduced-motion readers see the exact bar immediately. */
+.js .prob-bar i {
+  transform-origin: left center;
+  animation: bar-grow 700ms cubic-bezier(0.2, 0.7, 0.3, 1) both;
+}
+
+.js .prob:nth-child(2) .prob-bar i { animation-delay: 60ms; }
+.js .prob:nth-child(3) .prob-bar i { animation-delay: 120ms; }
+.js .prob:nth-child(4) .prob-bar i { animation-delay: 180ms; }
+.js .prob:nth-child(5) .prob-bar i { animation-delay: 240ms; }
+.js .prob:nth-child(6) .prob-bar i { animation-delay: 300ms; }
+.js .prob:nth-child(7) .prob-bar i { animation-delay: 360ms; }
+
+@keyframes bar-grow {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+.js .prob {
+  animation: fade-up 380ms ease both;
+}
+
+.js .prob:nth-child(2) { animation-delay: 60ms; }
+.js .prob:nth-child(3) { animation-delay: 120ms; }
+.js .prob:nth-child(4) { animation-delay: 180ms; }
+.js .prob:nth-child(5) { animation-delay: 240ms; }
+.js .prob:nth-child(6) { animation-delay: 300ms; }
+.js .prob:nth-child(7) { animation-delay: 360ms; }
+
+/* 9. Camera modal. Backdrop fades, the fixed frame settles in, controls
+ * follow; the shutter answers a press. Opening only -- closing stays
+ * instant so capture never feels delayed. */
+.camera-modal {
+  animation: camera-fade 220ms ease both;
+}
+
+@keyframes camera-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.camera-frame {
+  animation: camera-frame-in 300ms cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+
+@keyframes camera-frame-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.camera-controls,
+.camera-hint {
+  animation: fade-up 320ms ease both;
+  animation-delay: 110ms;
+}
+
+.camera-video {
+  animation: camera-fade 420ms ease both;
+}
+
+.camera-shutter {
+  transition: transform 140ms ease, box-shadow 140ms ease;
+}
+
+.camera-shutter:hover:not(:disabled) {
+  transform: scale(1.05);
+}
+
+.camera-shutter:active:not(:disabled) {
+  transform: scale(0.9);
+}
+
+.camera-close,
+.camera-switch {
+  transition: background-color 160ms ease, transform 160ms ease;
+}
+
+.camera-close:hover,
+.camera-switch:hover {
+  background: rgba(242, 237, 227, 0.16);
+}
+
+.camera-close:active,
+.camera-switch:active {
+  transform: scale(0.94);
+}
+
+/* 10. Clinic map pins pop in one after another. Keyframes carry the
+ * centring translate the pin layout depends on. */
+.js .map-pins .pin {
+  animation: pin-pop 340ms cubic-bezier(0.2, 0.9, 0.3, 1.4) both;
+}
+
+.js .map-pins .pin:nth-child(2) { animation-delay: 50ms; }
+.js .map-pins .pin:nth-child(3) { animation-delay: 100ms; }
+.js .map-pins .pin:nth-child(4) { animation-delay: 150ms; }
+.js .map-pins .pin:nth-child(5) { animation-delay: 200ms; }
+.js .map-pins .pin:nth-child(6) { animation-delay: 250ms; }
+.js .map-pins .pin:nth-child(7) { animation-delay: 300ms; }
+.js .map-pins .pin:nth-child(8) { animation-delay: 350ms; }
+.js .map-pins .pin:nth-child(9) { animation-delay: 400ms; }
+.js .map-pins .pin:nth-child(10) { animation-delay: 450ms; }
+.js .map-pins .pin:nth-child(n + 11) { animation-delay: 500ms; }
+
+@keyframes pin-pop {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.3);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+/* The visitor's own dot breathes gently so it is findable among clinics. */
+.js .map-pins .pin-you {
+  animation: pin-pop 340ms cubic-bezier(0.2, 0.9, 0.3, 1.4) both,
+    you-pulse 2.2s ease-in-out 600ms infinite;
+}
+
+@keyframes you-pulse {
+  0%, 100% { box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25), 0 0 0 0 rgba(29, 78, 216, 0.45); }
+  50% { box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25), 0 0 0 9px rgba(29, 78, 216, 0); }
+}
+
+/* 11. Status lines arrive instead of swapping abruptly, buttons answer a
+ * press, and the drop target leans in while a file hovers over it. */
+.status:not(.hidden) {
+  animation: fade-up 300ms ease both;
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(0) scale(0.98);
+}
+
+#drop-placeholder {
+  transition: transform 180ms ease, opacity 180ms ease;
+}
+
+.drop.over #drop-placeholder {
+  transform: scale(1.04);
+}
+
+.drop.over {
+  border-style: solid;
+}
+
 /* Anyone who asked their device for less motion gets none of this. */
 @media (prefers-reduced-motion: reduce) {
   .view-enter,
@@ -280,7 +438,17 @@ nav a.active {
   .js #result-heat:not(.hidden),
   .js #result-photo:not(.hidden),
   .drop.analyzing::after,
-  .skeleton span {
+  .skeleton span,
+  .js .prob-bar i,
+  .js .prob,
+  .camera-modal,
+  .camera-frame,
+  .camera-controls,
+  .camera-hint,
+  .camera-video,
+  .js .map-pins .pin,
+  .js .map-pins .pin-you,
+  .status:not(.hidden) {
     animation: none !important;
   }
 
@@ -296,14 +464,24 @@ nav a.active {
   .newscan,
   .home-cta .find,
   nav a::after,
-  .progress > span {
+  .progress > span,
+  .camera-shutter,
+  .camera-close,
+  .camera-switch,
+  #drop-placeholder {
     transition: none !important;
   }
 
   .btn:hover:not(:disabled),
+  .btn:active:not(:disabled),
   .dir:hover,
   .newscan:hover,
-  .home-cta .find:hover {
+  .home-cta .find:hover,
+  .camera-shutter:hover:not(:disabled),
+  .camera-shutter:active:not(:disabled),
+  .camera-close:active,
+  .camera-switch:active,
+  .drop.over #drop-placeholder {
     transform: none !important;
   }
 }

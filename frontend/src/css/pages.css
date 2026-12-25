@@ -116,6 +116,13 @@
 .drop svg{pointer-events:none}
 #preview{width:100%;height:100%;object-fit:cover;display:block}
 .status{margin-top:14px;font-size:16px;line-height:1.4;color:var(--muted)}
+/* Before the first search the page says what it will do and offers the areas
+   the placeholder names, so a visitor who does not type still has a way in. */
+.clin-intro{margin:0 0 18px;max-width:560px;font-size:18px;line-height:1.45;color:var(--muted)}
+.clin-chips{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 22px}
+.clin-chips span{font-size:16px;color:var(--muted)}
+.chip{font:inherit;font-size:16px;background:transparent;color:var(--ink);border:1.5px solid var(--seg-border);padding:7px 13px;cursor:pointer;border-radius:0}
+.chip:hover{border-color:var(--ink)}
 /* Two candidate search centres, shown only when the device fix and the IP fix
    name different cities. Same quiet buttons as the rest of the page. */
 .clin-choice{margin:0 0 14px;font-size:16px;line-height:1.45;color:var(--muted)}
@@ -139,6 +146,8 @@
   .home-cta .find{font-size:18px}
   .home-hero img{width:100%;height:auto}
   .steps{font-size:17px;margin-top:34px}
+  .clin-place{max-width:100%;flex-wrap:wrap}
+  .clin-place input{flex:1 1 100%}
   .scan-grid h1{font-size:42px}
   .scan-sub{font-size:18px}
   .field label{font-size:18px}

@@ -17,11 +17,13 @@ export default function Home() {
   // TechText draws one line at a time, so the heading is two instances. Each
   // line gets its own container height in pages.css (.tech-line-1/.tech-line-2):
   // TechText fits the line to 66% of its container's height, so the two heights
-  // are set to give both lines the same letter size.
+  // are set to give both lines the same letter size (57px cap height at 1440px,
+  // the same as the heading had before this change). letterSpacing stays at the
+  // component default, which is what the old port drew with.
   const props = {
     fontWeight: 400,
     fontSize: narrow ? 54 : 94,
-    letterSpacing: -0.02,
+    letterSpacing: -0.05,
     align: "left",
     reveal: "letter",
     intro: "none",

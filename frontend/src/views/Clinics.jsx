@@ -57,20 +57,6 @@ function locationReason(error) {
 const IP_CACHE_MS = 10 * 60 * 1000;
 let ipCache = null; // { at, value }
 
-// A device fix and an IP fix this far apart are not the same place. Searching
-// one of them silently is what showed a Nashik visitor clinics in Nagpur.
-const CROSS_CHECK_KM = 100;
-
-function distanceKm(lat1, lon1, lat2, lon2) {
-  const toRad = (deg) => (deg * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
-  return 6371 * 2 * Math.asin(Math.min(1, Math.sqrt(a)));
-}
-
 async function getIpLocation(signal) {
   if (ipCache && Date.now() - ipCache.at < IP_CACHE_MS) return ipCache.value;
   const controller = new AbortController();
@@ -169,9 +155,6 @@ export default function Clinics() {
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null); // { body, rows, origin }
-  // Set only when the device fix and the IP fix name different cities: nothing
-  // is searched until the visitor picks one.
-  const [choice, setChoice] = useState(null); // { device, ip, accuracy }
   // The last area the visitor typed, offered on the next visit.
   const [lastArea, setLastArea] = useState(null); // { name, lat, lon }
 
@@ -359,26 +342,10 @@ export default function Clinics() {
     await locateAndSearch(gen, ipController.signal);
   }
 
-  // The visitor picked which of the two candidate centres to search from.
-  async function useChoice(picked) {
-    setChoice(null);
-    locateGen.current += 1;
-    if (ipAbortRef.current) ipAbortRef.current.abort();
-    await search(
-      picked.lat,
-      picked.lon,
-      "Showing clinics near " + (picked.city || "the chosen location") + ". "
-    );
-  }
-
   async function locateAndSearch(gen, ipSignal) {
     setStatus({ text: "Finding your location…", kind: "busy" });
     setLoading(true);
     setBusy(true);
-
-    // The IP lookup runs alongside the device fix, so the cross-check costs no
-    // extra wait. A failure here is silent: a device fix alone is still usable.
-    const ipPromise = getIpLocation(ipSignal).catch(() => null);
 
     let best = null;
     let lastError = null;
@@ -406,34 +373,6 @@ export default function Clinics() {
 
     if (best) {
       const { latitude, longitude, accuracy } = best.coords;
-      const ipLocation = await ipPromise;
-      if (gen !== locateGen.current) return;
-
-      // Two positions this far apart are not one city, and guessing between them
-      // is exactly what showed the wrong one. Ask instead.
-      if (
-        ipLocation &&
-        distanceKm(latitude, longitude, ipLocation.lat, ipLocation.lon) > CROSS_CHECK_KM
-      ) {
-        const [deviceCity, ipCity] = await Promise.all([
-          cityName(latitude, longitude, ipSignal),
-          cityName(ipLocation.lat, ipLocation.lon, ipSignal),
-        ]);
-        if (gen !== locateGen.current) return;
-        setChoice({
-          device: { lat: latitude, lon: longitude, city: deviceCity },
-          ip: { lat: ipLocation.lat, lon: ipLocation.lon, city: ipCity || ipLocation.city || "" },
-          accuracy,
-        });
-        setLoading(false);
-        setBusy(false);
-        setStatus({
-          text: "Your device and your internet connection point to different cities. Pick the one to search from.",
-          kind: "",
-        });
-        return;
-      }
-
       const city = await cityName(latitude, longitude, ipSignal);
       if (gen !== locateGen.current) return;
       await search(latitude, longitude, deviceNote(accuracy, city));
@@ -444,16 +383,10 @@ export default function Clinics() {
     // It is labelled approximate because clinics and Directions will start
     // from that city-level centre, not from the visitor's exact position.
     try {
-      const ipLocation = await ipPromise;
-      if (!ipLocation) throw new Error("IP location lookup failed");
-      if (gen !== locateGen.current) return;
-      const city =
-        (await cityName(ipLocation.lat, ipLocation.lon, ipSignal)) || ipLocation.city || "";
+      const ipLocation = await getIpLocation(ipSignal);
       if (gen !== locateGen.current) return;
       const note =
-        "Showing clinics near " +
-        (city || "your internet location") +
-        ". Exact location unavailable (" +
+        "Exact location unavailable (" +
         locationReason(lastError) +
         "), so this uses your approximate IP location. Allow location or type your area for exact nearby clinics and directions. ";
       await search(ipLocation.lat, ipLocation.lon, note);
@@ -524,20 +457,6 @@ export default function Clinics() {
               Search
             </button>
           </p>
-        )}
-        {choice && (
-          <div className="clin-choice" role="group" aria-label="Choose the place to search from">
-            <p>
-              Your device says {choice.device.city || "one place"}, your internet connection says{" "}
-              {choice.ip.city || "another"}. Which one should I use?
-            </p>
-            <button className="btn btn-quiet" type="button" onClick={() => useChoice(choice.device)}>
-              Device location{choice.device.city ? " (" + choice.device.city + ")" : ""}
-            </button>
-            <button className="btn btn-quiet" type="button" onClick={() => useChoice(choice.ip)}>
-              Internet location{choice.ip.city ? " (" + choice.ip.city + ")" : ""}
-            </button>
-          </div>
         )}
         <p
           className={`status${status.kind ? " " + status.kind : ""}${status.text ? "" : " hidden"}`}

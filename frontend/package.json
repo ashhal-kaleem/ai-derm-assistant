@@ -5,9 +5,8 @@
   "type": "module",
   "description": "DermAssist React frontend",
   "scripts": {
-    "predev": "node scripts/generate-icons.mjs",
     "dev": "vite",
-    "build": "node scripts/generate-icons.mjs && vite build",
+    "build": "vite build",
     "preview": "vite preview",
     "lint": "oxlint src vite.config.js"
   },

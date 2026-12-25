@@ -1,11 +1,13 @@
 // Generates the PWA icons ("Scan the Spot": lesion blob inside camera
 // focus brackets) as PNGs at build time. The repo push path is text-only,
 // so the artwork lives here as pixel maths instead of binary files.
-// Runs via npm prebuild/predev; output goes to public/icons/ (gitignored
+// Runs from the Vite plugin in vite.config.js (the Vercel build does
+// not run npm lifecycle hooks); output goes to public/icons/ (gitignored
 // build artefacts, copied into dist by Vite like any public file).
 import { deflateSync } from "node:zlib";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { fileURLToPath } from "node:url";
 
 const OUT = join(dirname(fileURLToPath(import.meta.url)), "..", "public", "icons");
@@ -152,14 +154,21 @@ function render(size, scale = 1) {
   return encodePng(size, rgba);
 }
 
-mkdirSync(OUT, { recursive: true });
-const files = [
-  ["icon-192.png", render(192)],
-  ["icon-512.png", render(512)],
-  ["icon-maskable-512.png", render(512, 0.78)],
-  ["apple-touch-icon.png", render(180)],
-];
-for (const [name, buf] of files) {
-  writeFileSync(join(OUT, name), buf);
-  console.log(`icons: ${name} ${buf.length} bytes`);
+export function generateIcons() {
+  mkdirSync(OUT, { recursive: true });
+  const files = [
+    ["icon-192.png", render(192)],
+    ["icon-512.png", render(512)],
+    ["icon-maskable-512.png", render(512, 0.78)],
+    ["apple-touch-icon.png", render(180)],
+  ];
+  for (const [name, buf] of files) {
+    writeFileSync(join(OUT, name), buf);
+    console.log(`icons: ${name} ${buf.length} bytes`);
+  }
+}
+
+// Also runnable directly: node scripts/generate-icons.mjs
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  generateIcons();
 }

@@ -1,5 +1,6 @@
 import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
+import { generateIcons } from "./scripts/generate-icons.mjs";
 
 // The API base URL is deploy-time configuration: no hostname lives in this
 // repository. VITE_API_BASE_URL is the name going forward;
@@ -39,7 +40,18 @@ export default defineConfig(({ mode, command }) => {
   }
 
   return {
-    plugins: [react()],
+    plugins: [
+      react(),
+      {
+        // PWA icons are generated, not committed (text-only push path).
+        // buildStart runs however Vite is invoked, unlike npm hooks,
+        // which the Vercel build command bypasses.
+        name: "dermassist-icons",
+        buildStart() {
+          generateIcons();
+        },
+      },
+    ],
     define: {
       __API_BASE_URL__: JSON.stringify(apiBaseUrl),
     },

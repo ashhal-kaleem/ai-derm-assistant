@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>DermAssist — a second look at your skin</title>
 <meta name="description" content="Photograph a skin spot. Get a risk level, a heatmap of what the model looked at, and plain next steps. Educational tool, not a diagnosis.">
-<meta name="theme-color" content="#f4f2ec">
+<meta name="theme-color" content="#f2ede3">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
@@ -13,10 +13,39 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="DermAssist">
+<style>
+/* Boot splash: inline so it paints before the JS bundle arrives.
+   Matches the PWA icon (deep green-ink) so Android's generated splash,
+   this shell, and the app feel like one opening. Removed by main.jsx
+   after first paint; if the bundle never loads it says so instead of
+   spinning forever. */
+#boot{position:fixed;inset:0;z-index:200;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:radial-gradient(120% 90% at 50% 42%,#1b2b24 0%,#0d1411 62%);color:#f4f2ec;font-family:Georgia,'Times New Roman',serif;text-align:center;padding:24px;transition:opacity .45s ease}
+#boot.boot-done{opacity:0;pointer-events:none}
+#boot .boot-icon{position:relative;width:112px;height:112px}
+#boot .boot-icon img{width:112px;height:112px;border-radius:26px;display:block}
+#boot .boot-scan{position:absolute;left:8px;right:8px;height:2px;background:#f0c86e;box-shadow:0 0 12px rgba(240,200,110,.85);animation:boot-scan 1.6s ease-in-out infinite alternate}
+@keyframes boot-scan{from{top:16px}to{top:94px}}
+#boot h1{font-size:40px;font-weight:400;letter-spacing:-.5px;margin:0}
+#boot p{font-family:system-ui,-apple-system,sans-serif;font-size:15px;color:#b9c6bd;margin:0}
+#boot .boot-bar{width:150px;height:3px;border-radius:99px;background:rgba(244,242,236,.16);overflow:hidden}
+#boot .boot-bar i{display:block;height:100%;width:42%;border-radius:99px;background:#7fd1b9;animation:boot-bar 1.15s ease-in-out infinite alternate}
+@keyframes boot-bar{from{transform:translateX(-30%)}to{transform:translateX(175%)}}
+#boot .boot-slow{display:none;max-width:300px;line-height:1.45}
+#boot.boot-slow-on .boot-slow{display:block}
+@media (prefers-reduced-motion:reduce){#boot .boot-scan,#boot .boot-bar i{animation:none}#boot .boot-scan{top:55px}}
+</style>
 <script>document.documentElement.classList.add('js')</script>
 </head>
 <body>
+<div id="boot" role="status" aria-label="DermAssist is loading">
+<div class="boot-icon"><img src="/icons/icon-192.png" alt=""><span class="boot-scan"></span></div>
+<h1>DermAssist</h1>
+<p>A second look at your skin</p>
+<div class="boot-bar"><i></i></div>
+<p class="boot-slow">Still loading — this needs an internet connection. Check your connection and reopen the app.</p>
+</div>
 <div id="root"></div>
+<script>setTimeout(function(){var b=document.getElementById('boot');if(b)b.classList.add('boot-slow-on')},12000)</script>
 <script type="module" src="/src/main.jsx"></script>
 </body>
 </html>

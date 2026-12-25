@@ -11,3 +11,13 @@ createRoot(document.getElementById("root")).render(
     <App />
   </StrictMode>
 );
+
+// Fade the inline boot splash (index.html) once React has painted.
+requestAnimationFrame(() => {
+  requestAnimationFrame(() => {
+    const boot = document.getElementById("boot");
+    if (!boot) return;
+    boot.classList.add("boot-done");
+    window.setTimeout(() => boot.remove(), 500);
+  });
+});

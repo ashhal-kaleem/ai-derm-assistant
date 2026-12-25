@@ -19,7 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scan/clinics/summary. An in-page install pill (bottom of every page)
   opens Chrome's real install dialog via beforeinstallprompt, or shows
   manual steps on iOS / before the event fires; hidden when standalone
-  and for 14 days after dismissal. Offline shell is deliberately
+  and for 14 days after dismissal. Opening the app shows an inline
+  boot splash (icon with a moving scan line, name, tagline, progress
+  bar) painted before the JS bundle arrives and faded out by main.jsx
+  after first paint; after 12 s it admits it is waiting on the
+  connection instead of spinning forever. Offline shell is deliberately
   deferred until after the viva.
 
 ### Removed

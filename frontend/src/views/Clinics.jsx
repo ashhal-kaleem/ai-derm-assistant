@@ -40,55 +40,11 @@ function directionsUrl(clinic, origin) {
   return "https://www.google.com/maps/dir/?" + params.toString();
 }
 
-function locationReason(error) {
-  if (!navigator.geolocation) return "this browser does not support location";
-  if (error && error.code === 1) return "location permission is blocked for this site";
-  if (error && error.code === 2) return "your device could not determine its location";
-  if (error && error.code === 3) return "the location request timed out";
-  return "your exact location was unavailable";
-}
-
-// The old frontend never left the visitor with a dead end: when the browser
-// could not supply a device fix, it used an approximate IP location and said
-// so. Keep that fallback, but never disguise it as an exact position.
-//
-// One IP lookup serves the whole visit: the device-versus-IP cross-check must
-// not cost a request on every tap.
-const IP_CACHE_MS = 10 * 60 * 1000;
-let ipCache = null; // { at, value }
-
-async function getIpLocation(signal) {
-  if (ipCache && Date.now() - ipCache.at < IP_CACHE_MS) return ipCache.value;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 6000);
-  const onAbort = () => controller.abort();
-  if (signal) {
-    if (signal.aborted) controller.abort();
-    else signal.addEventListener("abort", onAbort, { once: true });
-  }
-  try {
-    const response = await fetch("https://ipwho.is/", {
-      cache: "no-store",
-      signal: controller.signal,
-    });
-    const data = await response.json();
-    if (!data.success || typeof data.latitude !== "number" || typeof data.longitude !== "number") {
-      throw new Error("IP location lookup failed");
-    }
-    const value = { lat: data.latitude, lon: data.longitude, city: data.city || "" };
-    ipCache = { at: Date.now(), value };
-    return value;
-  } finally {
-    clearTimeout(timer);
-    if (signal) signal.removeEventListener("abort", onAbort);
-  }
-}
-
 // The city a search is centred on, named by the backend's geocoder. A blank
 // answer costs the label only, never the search.
-async function cityName(lat, lon, signal) {
+async function cityName(lat, lon) {
   try {
-    const found = await reverseGeocode(lat, lon, signal);
+    const found = await reverseGeocode(lat, lon);
     return (found && found.city) || "";
   } catch {
     return "";
@@ -164,10 +120,9 @@ export default function Clinics() {
   // late answer, if one still arrives, is ignored by sequence number.
   const searchSeq = useRef(0);
   // A new tap supersedes the chain that is still running: its generation number
-  // no longer matches, so its late answers are dropped and its IP request is
-  // aborted. The browser's own geolocation call cannot be aborted, only ignored.
+  // no longer matches, so its late answers are dropped. The browser's own
+  // geolocation call cannot be aborted, only ignored.
   const locateGen = useRef(0);
-  const ipAbortRef = useRef(null);
   const abortRef = useRef(null);
 
   useEffect(
@@ -175,7 +130,6 @@ export default function Clinics() {
       searchSeq.current += 1;
       locateGen.current += 1;
       if (abortRef.current) abortRef.current.abort();
-      if (ipAbortRef.current) ipAbortRef.current.abort();
     },
     []
   );
@@ -303,7 +257,6 @@ export default function Clinics() {
     if (abortRef.current) abortRef.current.abort();
     // A typed place supersedes a location chain that is still running.
     locateGen.current += 1;
-    if (ipAbortRef.current) ipAbortRef.current.abort();
     const controller = new AbortController();
     abortRef.current = controller;
 
@@ -334,13 +287,10 @@ export default function Clinics() {
   async function onUseLocation() {
     const gen = ++locateGen.current;
     if (abortRef.current) abortRef.current.abort();
-    if (ipAbortRef.current) ipAbortRef.current.abort();
-    const ipController = new AbortController();
-    ipAbortRef.current = ipController;
-    await locateAndSearch(gen, ipController.signal);
+    await locateAndSearch(gen);
   }
 
-  async function locateAndSearch(gen, ipSignal) {
+  async function locateAndSearch(gen) {
     setStatus({ text: "Finding your location…", kind: "busy" });
     setLoading(true);
     setBusy(true);
@@ -371,39 +321,28 @@ export default function Clinics() {
 
     if (best) {
       const { latitude, longitude, accuracy } = best.coords;
-      const city = await cityName(latitude, longitude, ipSignal);
+      const city = await cityName(latitude, longitude);
       if (gen !== locateGen.current) return;
       await search(latitude, longitude, deviceNote(accuracy, city));
       return;
     }
 
-    // Old-frontend fallback: approximate IP location instead of a dead end.
-    // It is labelled approximate because clinics and Directions will start
-    // from that city-level centre, not from the visitor's exact position.
-    try {
-      const ipLocation = await getIpLocation(ipSignal);
-      if (gen !== locateGen.current) return;
-      const note =
-        "Exact location unavailable (" +
-        locationReason(lastError) +
-        "), so this uses your approximate IP location. Allow location or type your area for exact nearby clinics and directions. ";
-      await search(ipLocation.lat, ipLocation.lon, note);
-      return;
-    } catch {
-      // Fall through to the exact browser error below.
-    }
-
+    // No position, so no search. An IP-derived city is a guess about where the
+    // visitor is, and a guess shown as a clinic list is worse than no list: the
+    // page says what happened and hands them the type box instead.
     if (gen !== locateGen.current) return;
     setLoading(false);
     setBusy(false);
+    setResult(null);
+    setSub("Type your city or area to see skin clinics near you.");
     const code = lastError && lastError.code;
     setStatus({
       text:
         code === 1
-          ? "Location permission is blocked for this site. Tap the lock/tune icon in the address bar, allow Location, then try again — or type your area above."
+          ? "Location permission is blocked for this site. Allow Location from the address bar (tap the lock/tune icon) and tap Use my location again, or type your city or area above."
           : code === 2
-            ? "Your device could not determine its location. Turn on GPS/location services and Wi-Fi, then try again — or type your area above."
-            : "Finding your location timed out. Try again outdoors or near a window — or type your area above.",
+            ? "Your device could not determine its location. Type your city or area above, or turn on location services and tap Use my location again."
+            : "Finding your location timed out. Type your city or area above, or tap Use my location again.",
       kind: "err",
     });
     if (placeInputRef.current) placeInputRef.current.focus();

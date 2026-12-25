@@ -133,19 +133,64 @@ function getPosition(options) {
   });
 }
 
+// A position coarser than this is a network fix, not a GPS one, and a network
+// fix can name a different city. The visitor confirms it before a list appears
+// under it.
+const COARSE_ACCURACY_M = 500;
+
+// Two taps that land within a kilometre of each other are the same centre: the
+// page says so instead of showing the same list as if it were new.
+const REPEAT_CENTRE_KM = 1;
+
+// The last area the visitor typed, so the next visit starts from the place they
+// actually named instead of a guess about where they are.
+const LAST_AREA_KEY = "dermassist.lastArea";
+const LAST_AREA_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+function readLastArea() {
+  try {
+    const raw = window.localStorage.getItem(LAST_AREA_KEY);
+    if (!raw) return null;
+    const saved = JSON.parse(raw);
+    if (!saved || typeof saved.lat !== "number" || typeof saved.lon !== "number" || !saved.name) {
+      return null;
+    }
+    if (!(Date.now() - Number(saved.at || 0) <= LAST_AREA_MAX_AGE_MS)) return null;
+    return saved;
+  } catch {
+    return null;
+  }
+}
+
+function saveLastArea(name, lat, lon) {
+  try {
+    window.localStorage.setItem(LAST_AREA_KEY, JSON.stringify({ name, lat, lon, at: Date.now() }));
+  } catch {
+    // Blocked or full storage costs the shortcut only, never the search.
+  }
+}
+
 export default function Clinics() {
   const [place, setPlace] = useState("");
   const [status, setStatus] = useState({ text: "", kind: "" });
-  const [sub, setSub] = useState("Dermatologists come first, then other skin clinics.");
+  const [sub, setSub] = useState("Tap Use my location, or type your area, to see skin clinics near you.");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null); // { body, rows, origin }
   // Set only when the device fix and the IP fix name different cities: nothing
   // is searched until the visitor picks one.
   const [choice, setChoice] = useState(null); // { device, ip, accuracy }
+  // Set when the position is too coarse to trust: the city is confirmed before
+  // any list is shown.
+  const [confirm, setConfirm] = useState(null); // { lat, lon, city, accuracy }
+  // The last area the visitor typed, offered on the next visit.
+  const [lastArea, setLastArea] = useState(null); // { name, lat, lon }
+  // Set when a tap landed on the centre already on screen.
+  const [nudge, setNudge] = useState(false);
 
   const listRef = useRef(null);
   const placeInputRef = useRef(null);
+  const lastCentre = useRef(null); // { lat, lon, city }
   // Each search supersedes the previous one: its request is aborted and its
   // late answer, if one still arrives, is ignored by sequence number.
   const searchSeq = useRef(0);
@@ -171,21 +216,35 @@ export default function Clinics() {
     if (result && listRef.current) reveal(listRef.current);
   }, [result]);
 
-  const autoLocationStarted = useRef(false);
+  // A page load never searches on its own. A city that arrives before the
+  // visitor asks for anything reads as the page's own answer, and when that
+  // city is wrong there is nothing on screen to contradict it. A granted
+  // permission is a suggestion, and the last typed area is offered instead.
   useEffect(() => {
-    if (autoLocationStarted.current || !navigator.permissions || !navigator.geolocation) return;
-    autoLocationStarted.current = true;
+    const saved = readLastArea();
+    if (saved) {
+      setLastArea(saved);
+      setPlace(saved.name);
+    }
+    if (!navigator.permissions || !navigator.geolocation) return undefined;
+    let live = true;
     navigator.permissions
       .query({ name: "geolocation" })
       .then((permission) => {
-        if (permission.state === "granted") onUseLocation();
+        if (live && permission.state === "granted") {
+          setStatus({
+            text: "Location is already allowed for this site. Tap Use my location to see clinics near you.",
+            kind: "",
+          });
+        }
       })
       .catch(() => {});
-    // onUseLocation is the button handler; this runs once on mount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => {
+      live = false;
+    };
   }, []);
 
-  async function search(lat, lon, originNote = "") {
+  async function search(lat, lon, originNote = "", options = {}) {
     const seq = ++searchSeq.current;
     if (abortRef.current) abortRef.current.abort();
     const controller = new AbortController();
@@ -222,13 +281,29 @@ export default function Clinics() {
 
       if (rows.length) {
         const dermatologistsWithin = withinRows.filter((clinic) => clinic.is_dermatology).length;
+        const tail = dermatologistsWithin
+          ? "Dermatologists first within " + SEARCH_RADIUS_KM + " km, then other clinics."
+          : "No dermatologist is listed within " +
+            SEARCH_RADIUS_KM +
+            " km. These hospitals and clinics may have a skin OPD.";
+        // A tap that lands on the centre already on screen has to say so: the
+        // same list appearing again looks like the button did nothing.
+        const previous = lastCentre.current;
+        const repeated =
+          Boolean(options.fromLocation) &&
+          Boolean(previous) &&
+          distanceKm(lat, lon, previous.lat, previous.lon) <= REPEAT_CENTRE_KM;
+        if (options.fromLocation) {
+          lastCentre.current = { lat, lon, city: options.city || "" };
+        }
+        setNudge(repeated);
         setSub(
-          originNote +
-            (dermatologistsWithin
-              ? "Dermatologists first within " + SEARCH_RADIUS_KM + " km, then other clinics."
-              : "No dermatologist is listed within " +
-                SEARCH_RADIUS_KM +
-                " km. These hospitals and clinics may have a skin OPD.")
+          repeated
+            ? "Same location as before (" +
+              (options.city || (previous && previous.city) || "this spot") +
+              "). Not right? Type your area above. " +
+              tail
+            : originNote + tail
         );
         // The radius on screen is the one the API actually searched, never the
         // one the page asked for: a 25 km clinic under a "10 km" label is a lie.
@@ -285,6 +360,10 @@ export default function Clinics() {
     try {
       const found = await geocode(query, controller.signal);
       if (seq !== searchSeq.current) return;
+      saveLastArea(found.label, found.lat, found.lon);
+      setLastArea({ name: found.label, lat: found.lat, lon: found.lon });
+      setConfirm(null);
+      setNudge(false);
       await search(found.lat, found.lon, "Near " + found.label + ". ");
     } catch (err) {
       if (seq !== searchSeq.current || (err && err.name === "AbortError")) return;
@@ -303,6 +382,7 @@ export default function Clinics() {
     const ipController = new AbortController();
     ipAbortRef.current = ipController;
     setChoice(null);
+    setConfirm(null);
     await locateAndSearch(gen, ipController.signal);
   }
 
@@ -314,8 +394,41 @@ export default function Clinics() {
     await search(
       picked.lat,
       picked.lon,
-      "Showing clinics near " + (picked.city || "the chosen location") + ". "
+      "Showing clinics near " + (picked.city || "the chosen location") + ". ",
+      { fromLocation: true, city: picked.city || "" }
     );
+  }
+
+  // The visitor confirmed the city the browser reported.
+  async function useConfirmed() {
+    const picked = confirm;
+    setConfirm(null);
+    if (!picked) return;
+    await search(picked.lat, picked.lon, deviceNote(picked.accuracy, picked.city), {
+      fromLocation: true,
+      city: picked.city,
+    });
+  }
+
+  // The city was wrong: nothing is searched, and the box is ready for an area.
+  function rejectConfirmed() {
+    setConfirm(null);
+    setLoading(false);
+    setBusy(false);
+    setNudge(true);
+    setStatus({
+      text: "No search was made. Type your area above and tap Search, or tap Use my location again.",
+      kind: "",
+    });
+    if (placeInputRef.current) placeInputRef.current.focus();
+  }
+
+  // The area the visitor used last time, offered instead of a guess about
+  // where they are.
+  async function useLastArea() {
+    if (!lastArea) return;
+    setNudge(false);
+    await search(lastArea.lat, lastArea.lon, "Near " + lastArea.name + ". ");
   }
 
   async function locateAndSearch(gen, ipSignal) {
@@ -383,7 +496,24 @@ export default function Clinics() {
 
       const city = await cityName(latitude, longitude, ipSignal);
       if (gen !== locateGen.current) return;
-      await search(latitude, longitude, deviceNote(accuracy, city));
+      const coarse = typeof accuracy !== "number" || accuracy > COARSE_ACCURACY_M;
+      // A coarse (network) fix is a guess about the city, so the visitor
+      // confirms it before a list appears under it. A GPS-quality fix is not
+      // questioned.
+      if (coarse && city) {
+        setConfirm({ lat: latitude, lon: longitude, city, accuracy });
+        setLoading(false);
+        setBusy(false);
+        setStatus({
+          text: "Your browser gave an approximate position. Confirm the city before the list is shown.",
+          kind: "",
+        });
+        return;
+      }
+      await search(latitude, longitude, deviceNote(accuracy, city), {
+        fromLocation: true,
+        city,
+      });
       return;
     }
 
@@ -450,7 +580,11 @@ export default function Clinics() {
         >
           Use my location
         </button>
-        <form className="clin-place" autoComplete="off" onSubmit={onPlaceSubmit}>
+        <form
+          className={`clin-place${nudge ? " clin-place-nudge" : ""}`}
+          autoComplete="off"
+          onSubmit={onPlaceSubmit}
+        >
           <input
             ref={placeInputRef}
             type="search"
@@ -464,6 +598,27 @@ export default function Clinics() {
             Search
           </button>
         </form>
+        {lastArea && !result && (
+          <p className="clin-last">
+            Last time: {lastArea.name}
+            <button className="btn btn-quiet" type="button" onClick={useLastArea}>
+              Search
+            </button>
+          </p>
+        )}
+        {confirm && (
+          <div className="clin-choice" role="group" aria-label="Confirm the city">
+            <p>
+              We think you are in <strong>{confirm.city}</strong>. Is that right?
+            </p>
+            <button className="btn btn-quiet" type="button" onClick={useConfirmed}>
+              Yes, that's right
+            </button>
+            <button className="btn btn-quiet" type="button" onClick={rejectConfirmed}>
+              No, let me change
+            </button>
+          </div>
+        )}
         {choice && (
           <div className="clin-choice" role="group" aria-label="Choose the place to search from">
             <p>

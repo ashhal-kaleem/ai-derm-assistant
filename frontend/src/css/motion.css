@@ -557,6 +557,15 @@ nav a.active {
   vertical-align: bottom;
 }
 
+#tier-heading .scrambled-text,
+#tier-heading .scrambled-text p {
+  margin: 0;
+  max-width: none;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+
 /* Anyone who asked their device for less motion gets none of this. */
 @media (prefers-reduced-motion: reduce) {
   .view-enter,

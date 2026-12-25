@@ -235,7 +235,7 @@
    the same hairline, the same heading size. Steps is part of the same rhythm
    so the page reads as one column and not as separate blocks. */
 .steps{margin-top:48px}
-.gives,.means,.goodphoto,.doctor,.faq{margin-top:48px;border-top:var(--rule);padding-top:22px}
+.gives,.means,.doctor,.faq{margin-top:48px;border-top:var(--rule);padding-top:22px}
 .sec-h2{font-family:var(--font-display);font-weight:400;font-size:30px;letter-spacing:-.5px;margin-bottom:8px}
 .sec-lead{font-size:17px;line-height:1.5;color:var(--muted);max-width:600px;margin-bottom:22px}
 
@@ -253,21 +253,6 @@
 .means-sw.watch{background:var(--warn)}
 .means-sw.soon{background:var(--danger)}
 .means-3 p{font-size:17px;line-height:1.45;color:var(--muted);max-width:330px}
-
-/* A good photo: three rules, and a drawn frame-and-spot rather than a stock
-   photo, so the point is the framing and not the model in the picture. */
-.goodphoto{display:grid;grid-template-columns:1fr 340px;gap:40px;align-items:start}
-.gp-list{list-style:none;display:grid;gap:14px;max-width:560px}
-.gp-list li{font-size:17px;line-height:1.45;color:var(--muted)}
-.gp-list b{display:block;font-family:var(--font-display);font-weight:400;font-size:20px;color:var(--ink);margin-bottom:2px}
-.gp-frames{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-.gp-fig{display:grid;gap:8px;margin:0}
-.gp-frame{position:relative;display:block;aspect-ratio:1;border:1.5px solid var(--seg-border);background:#faf7f0}
-.gp-frame.bad{border-style:dashed}
-.gp-spot{position:absolute;border-radius:50%;background:#8a5a3f}
-.gp-frame.good .gp-spot{width:42%;height:42%;left:29%;top:29%}
-.gp-frame.bad .gp-spot{width:9%;height:9%;left:13%;top:15%;opacity:.75}
-.gp-fig figcaption{font-size:14px;color:var(--muted);text-align:center}
 
 /* When to see a doctor: the safety section. Rust dots, not a red box, so it
    stays in the same quiet voice as the rest of the page. */
@@ -288,14 +273,12 @@
 
 @media(max-width:700px){
   .steps{margin-top:34px}
-  .gives,.means,.goodphoto,.doctor,.faq{margin-top:34px;padding-top:18px}
+  .gives,.means,.doctor,.faq{margin-top:34px;padding-top:18px}
   .sec-h2{font-size:24px}
   .sec-lead{font-size:17px;margin-bottom:16px}
   .means-band{height:5px;margin-bottom:16px}
   .means-3{grid-template-columns:1fr;gap:18px}
   .means-3 h3{font-size:21px}
-  .goodphoto{grid-template-columns:1fr;gap:24px}
-  .gp-frames{max-width:300px}
   .doctor-list{grid-template-columns:1fr;gap:10px}
   .faq-q{font-size:19px}
   .close-cta{margin-top:28px;padding-top:20px}

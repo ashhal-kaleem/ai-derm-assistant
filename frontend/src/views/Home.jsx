@@ -136,38 +136,6 @@ export default function Home() {
         </div>
       </section>
 
-      <section className="goodphoto" data-reveal>
-        <div>
-          <h2 className="sec-h2">A good photo</h2>
-          <p className="sec-lead">Three things decide whether the result is worth anything.</p>
-          <ul className="gp-list">
-            <li>
-              <b>Light</b>Daylight. No lamp glare, no flash.
-            </li>
-            <li>
-              <b>Focus</b>Sharp enough that the edge of the spot is clear.
-            </li>
-            <li>
-              <b>Frame</b>The spot fills most of the picture, not the whole arm.
-            </li>
-          </ul>
-        </div>
-        <div className="gp-frames" aria-hidden="true">
-          <figure className="gp-fig">
-            <span className="gp-frame good">
-              <span className="gp-spot" />
-            </span>
-            <figcaption>Close enough</figcaption>
-          </figure>
-          <figure className="gp-fig">
-            <span className="gp-frame bad">
-              <span className="gp-spot" />
-            </span>
-            <figcaption>Too far</figcaption>
-          </figure>
-        </div>
-      </section>
-
       <section className="doctor" data-reveal>
         <h2 className="sec-h2">When to see a doctor instead</h2>
         <p className="sec-lead">Some spots should not wait for a photo.</p>

@@ -110,6 +110,9 @@
 .clin-choice p{margin:0 0 9px}
 .clin-choice .btn{margin:0 8px 8px 0}
 .clin-choice .btn-quiet{margin-left:0}
+/* The area used last time, offered on the next visit instead of a guess. */
+.clin-last{margin:0 0 14px;font-size:16px;color:var(--muted)}
+.clin-last .btn{padding:6px 12px;font-size:15px;margin-left:10px}
 .status.err{color:var(--danger)}
 .status.ok{color:var(--ok)}
 .btn:disabled{opacity:.45;cursor:not-allowed}

@@ -57,20 +57,6 @@ function locationReason(error) {
 const IP_CACHE_MS = 10 * 60 * 1000;
 let ipCache = null; // { at, value }
 
-// A device fix and an IP fix this far apart are not the same place. Searching
-// one of them silently is what showed a Nashik visitor clinics in Nagpur.
-const CROSS_CHECK_KM = 100;
-
-function distanceKm(lat1, lon1, lat2, lon2) {
-  const toRad = (deg) => (deg * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
-  return 6371 * 2 * Math.asin(Math.min(1, Math.sqrt(a)));
-}
-
 async function getIpLocation(signal) {
   if (ipCache && Date.now() - ipCache.at < IP_CACHE_MS) return ipCache.value;
   const controller = new AbortController();
@@ -133,6 +119,35 @@ function getPosition(options) {
   });
 }
 
+// The last area the visitor typed, so the next visit starts from the place they
+// named instead of a guess about where they are. It is never searched on its
+// own: the box is only prefilled, and the Search button is theirs to press.
+const LAST_AREA_KEY = "dermassist.lastArea";
+const LAST_AREA_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+function readLastArea() {
+  try {
+    const raw = window.localStorage.getItem(LAST_AREA_KEY);
+    if (!raw) return null;
+    const saved = JSON.parse(raw);
+    if (!saved || typeof saved.lat !== "number" || typeof saved.lon !== "number" || !saved.name) {
+      return null;
+    }
+    if (!(Date.now() - Number(saved.at || 0) <= LAST_AREA_MAX_AGE_MS)) return null;
+    return saved;
+  } catch {
+    return null;
+  }
+}
+
+function saveLastArea(name, lat, lon) {
+  try {
+    window.localStorage.setItem(LAST_AREA_KEY, JSON.stringify({ name, lat, lon, at: Date.now() }));
+  } catch {
+    // Blocked or full storage costs the shortcut only, never the search.
+  }
+}
+
 export default function Clinics() {
   const [place, setPlace] = useState("");
   const [status, setStatus] = useState({ text: "", kind: "" });
@@ -140,9 +155,8 @@ export default function Clinics() {
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null); // { body, rows, origin }
-  // Set only when the device fix and the IP fix name different cities: nothing
-  // is searched until the visitor picks one.
-  const [choice, setChoice] = useState(null); // { device, ip, accuracy }
+  // The last area the visitor typed, offered on the next visit.
+  const [lastArea, setLastArea] = useState(null); // { name, lat, lon }
 
   const listRef = useRef(null);
   const placeInputRef = useRef(null);
@@ -171,18 +185,32 @@ export default function Clinics() {
     if (result && listRef.current) reveal(listRef.current);
   }, [result]);
 
-  const autoLocationStarted = useRef(false);
+  // A page load never searches on its own. A city that arrives before the
+  // visitor asks for anything reads as the page's own answer, and when that
+  // city is wrong nothing on screen contradicts it. A granted permission is a
+  // suggestion, and the last typed area is offered instead.
   useEffect(() => {
-    if (autoLocationStarted.current || !navigator.permissions || !navigator.geolocation) return;
-    autoLocationStarted.current = true;
+    const saved = readLastArea();
+    if (saved) {
+      setLastArea(saved);
+      setPlace(saved.name);
+    }
+    if (!navigator.permissions || !navigator.geolocation) return undefined;
+    let live = true;
     navigator.permissions
       .query({ name: "geolocation" })
       .then((permission) => {
-        if (permission.state === "granted") onUseLocation();
+        if (live && permission.state === "granted") {
+          setStatus({
+            text: "Location is already allowed for this site. Tap Use my location to see clinics near you.",
+            kind: "",
+          });
+        }
       })
       .catch(() => {});
-    // onUseLocation is the button handler; this runs once on mount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => {
+      live = false;
+    };
   }, []);
 
   async function search(lat, lon, originNote = "") {
@@ -276,7 +304,6 @@ export default function Clinics() {
     // A typed place supersedes a location chain that is still running.
     locateGen.current += 1;
     if (ipAbortRef.current) ipAbortRef.current.abort();
-    setChoice(null);
     const controller = new AbortController();
     abortRef.current = controller;
 
@@ -285,12 +312,20 @@ export default function Clinics() {
     try {
       const found = await geocode(query, controller.signal);
       if (seq !== searchSeq.current) return;
+      saveLastArea(found.label, found.lat, found.lon);
+      setLastArea({ name: found.label, lat: found.lat, lon: found.lon });
       await search(found.lat, found.lon, "Near " + found.label + ". ");
     } catch (err) {
       if (seq !== searchSeq.current || (err && err.name === "AbortError")) return;
       setStatus({ text: err.message || "Could not find that place.", kind: "err" });
       setBusy(false);
     }
+  }
+
+  // The area the visitor used last time. Nothing is searched until they ask.
+  async function useLastArea() {
+    if (!lastArea) return;
+    await search(lastArea.lat, lastArea.lon, "Near " + lastArea.name + ". ");
   }
 
   // A tap always starts a fresh chain; the previous one is cancelled instead of
@@ -302,30 +337,13 @@ export default function Clinics() {
     if (ipAbortRef.current) ipAbortRef.current.abort();
     const ipController = new AbortController();
     ipAbortRef.current = ipController;
-    setChoice(null);
     await locateAndSearch(gen, ipController.signal);
-  }
-
-  // The visitor picked which of the two candidate centres to search from.
-  async function useChoice(picked) {
-    setChoice(null);
-    locateGen.current += 1;
-    if (ipAbortRef.current) ipAbortRef.current.abort();
-    await search(
-      picked.lat,
-      picked.lon,
-      "Showing clinics near " + (picked.city || "the chosen location") + ". "
-    );
   }
 
   async function locateAndSearch(gen, ipSignal) {
     setStatus({ text: "Finding your location…", kind: "busy" });
     setLoading(true);
     setBusy(true);
-
-    // The IP lookup runs alongside the device fix, so the cross-check costs no
-    // extra wait. A failure here is silent: a device fix alone is still usable.
-    const ipPromise = getIpLocation(ipSignal).catch(() => null);
 
     let best = null;
     let lastError = null;
@@ -353,34 +371,6 @@ export default function Clinics() {
 
     if (best) {
       const { latitude, longitude, accuracy } = best.coords;
-      const ipLocation = await ipPromise;
-      if (gen !== locateGen.current) return;
-
-      // Two positions this far apart are not one city, and guessing between them
-      // is exactly what showed the wrong one. Ask instead.
-      if (
-        ipLocation &&
-        distanceKm(latitude, longitude, ipLocation.lat, ipLocation.lon) > CROSS_CHECK_KM
-      ) {
-        const [deviceCity, ipCity] = await Promise.all([
-          cityName(latitude, longitude, ipSignal),
-          cityName(ipLocation.lat, ipLocation.lon, ipSignal),
-        ]);
-        if (gen !== locateGen.current) return;
-        setChoice({
-          device: { lat: latitude, lon: longitude, city: deviceCity },
-          ip: { lat: ipLocation.lat, lon: ipLocation.lon, city: ipCity || ipLocation.city || "" },
-          accuracy,
-        });
-        setLoading(false);
-        setBusy(false);
-        setStatus({
-          text: "Your device and your internet connection point to different cities. Pick the one to search from.",
-          kind: "",
-        });
-        return;
-      }
-
       const city = await cityName(latitude, longitude, ipSignal);
       if (gen !== locateGen.current) return;
       await search(latitude, longitude, deviceNote(accuracy, city));
@@ -391,16 +381,10 @@ export default function Clinics() {
     // It is labelled approximate because clinics and Directions will start
     // from that city-level centre, not from the visitor's exact position.
     try {
-      const ipLocation = await ipPromise;
-      if (!ipLocation) throw new Error("IP location lookup failed");
-      if (gen !== locateGen.current) return;
-      const city =
-        (await cityName(ipLocation.lat, ipLocation.lon, ipSignal)) || ipLocation.city || "";
+      const ipLocation = await getIpLocation(ipSignal);
       if (gen !== locateGen.current) return;
       const note =
-        "Showing clinics near " +
-        (city || "your internet location") +
-        ". Exact location unavailable (" +
+        "Exact location unavailable (" +
         locationReason(lastError) +
         "), so this uses your approximate IP location. Allow location or type your area for exact nearby clinics and directions. ";
       await search(ipLocation.lat, ipLocation.lon, note);
@@ -464,19 +448,13 @@ export default function Clinics() {
             Search
           </button>
         </form>
-        {choice && (
-          <div className="clin-choice" role="group" aria-label="Choose the place to search from">
-            <p>
-              Your device says {choice.device.city || "one place"}, your internet connection says{" "}
-              {choice.ip.city || "another"}. Which one should I use?
-            </p>
-            <button className="btn btn-quiet" type="button" onClick={() => useChoice(choice.device)}>
-              Device location{choice.device.city ? " (" + choice.device.city + ")" : ""}
+        {lastArea && !result && (
+          <p className="clin-last">
+            Last time: {lastArea.name}
+            <button className="btn btn-quiet" type="button" onClick={useLastArea}>
+              Search
             </button>
-            <button className="btn btn-quiet" type="button" onClick={() => useChoice(choice.ip)}>
-              Internet location{choice.ip.city ? " (" + choice.ip.city + ")" : ""}
-            </button>
-          </div>
+          </p>
         )}
         <p
           className={`status${status.kind ? " " + status.kind : ""}${status.text ? "" : " hidden"}`}

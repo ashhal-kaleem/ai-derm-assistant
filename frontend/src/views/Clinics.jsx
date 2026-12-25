@@ -304,7 +304,6 @@ export default function Clinics() {
     // A typed place supersedes a location chain that is still running.
     locateGen.current += 1;
     if (ipAbortRef.current) ipAbortRef.current.abort();
-    setChoice(null);
     const controller = new AbortController();
     abortRef.current = controller;
 
@@ -338,7 +337,6 @@ export default function Clinics() {
     if (ipAbortRef.current) ipAbortRef.current.abort();
     const ipController = new AbortController();
     ipAbortRef.current = ipController;
-    setChoice(null);
     await locateAndSearch(gen, ipController.signal);
   }
 

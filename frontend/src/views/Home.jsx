@@ -1,5 +1,7 @@
+import { useEffect, useRef } from "react";
 import TechText from "../components/TechText.jsx";
 import SplitText from "../components/SplitText.jsx";
+import { magnet } from "../motion.js";
 import homeArm from "../../assets/home-arm.jpg";
 
 // The heading is drawn on a canvas by React Bits' TechText (components/TechText.jsx):
@@ -14,6 +16,11 @@ const LINES = ["A second look", "at your skin."];
 
 export default function Home() {
   const narrow = window.matchMedia(NARROW).matches;
+  const ctaRef = useRef(null);
+
+  // The hero's primary action leans toward the pointer; motion.js attaches
+  // nothing on a touch screen or under reduced motion.
+  useEffect(() => magnet(ctaRef.current), []);
 
   // TechText draws one line at a time, so the heading is two instances. Each
   // line gets its own container height in pages.css (.tech-line-1/.tech-line-2),
@@ -62,7 +69,7 @@ export default function Home() {
             plain next steps. It is not a diagnosis.
           </p>
           <div className="home-cta">
-            <a className="btn" href="/scan">
+            <a className="btn" href="/scan" ref={ctaRef}>
               Start a scan
             </a>
             <a className="find" href="/clinics">

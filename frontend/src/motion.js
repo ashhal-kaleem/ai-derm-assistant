@@ -54,6 +54,76 @@ export function dotGrid(el) {
   return () => el.removeEventListener("pointermove", onMove);
 }
 
+// Magnet: the hero's primary action leans toward the pointer as it comes near
+// and eases back when it leaves. Fine pointers only: a touch screen has no
+// pointer to lean toward, so nothing is attached and the button stays put. The
+// element moves through `translate`, not `transform`, so the hover lift and the
+// press scale the button already has keep working untouched.
+const MAGNET_REACH = 60; // px past the button's own box
+const MAGNET_PULL = 6; // px of lean at its strongest
+
+export function magnet(el) {
+  if (!el || REDUCED || !FINE_POINTER) return () => {};
+  const zone = el.closest(".home-hero") || el.parentElement || el;
+  let pointerX = 0;
+  let pointerY = 0;
+  let offsetX = 0;
+  let offsetY = 0;
+  let frame = 0;
+
+  function release() {
+    if (frame) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    }
+    offsetX = 0;
+    offsetY = 0;
+    el.classList.remove("magnet-live");
+    el.style.translate = "0px 0px";
+  }
+
+  function follow() {
+    frame = 0;
+    const box = el.getBoundingClientRect();
+    // The box already contains the offset we applied, so take it back out
+    // before working out where the button rests.
+    const centreX = box.left + box.width / 2 - offsetX;
+    const centreY = box.top + box.height / 2 - offsetY;
+    const dx = pointerX - centreX;
+    const dy = pointerY - centreY;
+    const reach = Math.max(box.width, box.height) / 2 + MAGNET_REACH;
+    const distance = Math.hypot(dx, dy);
+    if (distance > reach) {
+      release();
+      return;
+    }
+    // The lean grows with the distance between the pointer and the button's
+    // centre and stops at MAGNET_PULL, so the button leans toward the pointer
+    // without chasing it, and sits still when the pointer is on its centre.
+    const gain = MAGNET_PULL / (reach * 0.8);
+    offsetX = Math.max(-MAGNET_PULL, Math.min(MAGNET_PULL, dx * gain));
+    offsetY = Math.max(-MAGNET_PULL, Math.min(MAGNET_PULL, dy * gain));
+    el.classList.add("magnet-live");
+    el.style.translate = offsetX.toFixed(2) + "px " + offsetY.toFixed(2) + "px";
+  }
+
+  const onMove = (event) => {
+    pointerX = event.clientX;
+    pointerY = event.clientY;
+    if (!frame) frame = requestAnimationFrame(follow);
+  };
+
+  zone.addEventListener("pointermove", onMove);
+  zone.addEventListener("pointerleave", release);
+  zone.addEventListener("pointercancel", release);
+  return () => {
+    zone.removeEventListener("pointermove", onMove);
+    zone.removeEventListener("pointerleave", release);
+    zone.removeEventListener("pointercancel", release);
+    release();
+  };
+}
+
 // The analyse wait. There is no real progress to report, so the bar eases
 // toward 92% and waits there until the request finishes or fails.
 export function startProgress(bar) {

@@ -25,6 +25,7 @@ from src.core.security import validate_image_payload
 from src.api.schemas import (
     ClassProbabilityResponse,
     GeocodeResponse,
+    ReverseGeocodeResponse,
     ClinicalSummaryRequest,
     ClinicalSummaryResponse,
     HeatmapResponse,
@@ -48,7 +49,7 @@ from src.domain.models import (
     CLASS_NAMES,
     normalize_anatomical_site,
 )
-from src.services.geocoding import GeocodeError, geocode
+from src.services.geocoding import GeocodeError, geocode, reverse_geocode
 from src.services.places_service import EMPTY_MESSAGE, PlacesError, PlacesService
 from src.services.groq_service import GroqService
 from src.services.history_service import HistoryService
@@ -538,6 +539,28 @@ def geocode_place(q: str = Query(..., min_length=2, max_length=120, description=
     if not match:
         raise HTTPException(status_code=404, detail="Could not find that place.")
     return GeocodeResponse(**match)
+
+
+@router.get(
+    "/reverse-geocode",
+    response_model=ReverseGeocodeResponse,
+    responses={404: {"description": "No name for that spot"}, 503: {"description": "Geocoder unavailable"}},
+    tags=["Geolocation"],
+    dependencies=[Depends(enforce_standard_rate_limit)],
+)
+def reverse_geocode_place(
+    lat: float = Query(..., ge=-90, le=90, description="Latitude"),
+    lon: float = Query(..., ge=-180, le=180, description="Longitude"),
+):
+    """Name the city at these coordinates, so the page can show which place it searched from."""
+    try:
+        match = reverse_geocode(lat, lon)
+    except GeocodeError as exc:
+        logger.warning(f"Reverse geocoder unavailable: {exc}")
+        raise HTTPException(status_code=503, detail="The place lookup is unavailable right now.")
+    if not match:
+        raise HTTPException(status_code=404, detail="Could not name that spot.")
+    return ReverseGeocodeResponse(lat=lat, lon=lon, **match)
 
 
 

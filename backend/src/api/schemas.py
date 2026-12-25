@@ -160,6 +160,13 @@ class GeocodeResponse(BaseModel):
     label: str
 
 
+class ReverseGeocodeResponse(BaseModel):
+    lat: float
+    lon: float
+    city: str
+    label: str
+
+
 class ClinicSearchResponse(BaseModel):
     clinics: List[ClinicItem]
     status: str = "ok"

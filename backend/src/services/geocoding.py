@@ -12,6 +12,7 @@ away with it. Both are keyless, so no key is needed for this path.
 
 import json
 import logging
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -166,6 +167,108 @@ def _geocode_nominatim(text: str) -> Optional[dict]:
         return {"lat": float(best["lat"]), "lon": float(best["lon"]), "label": label}
     except (KeyError, TypeError, ValueError) as exc:
         raise GeocodeError("geocoder returned an unusable result") from exc
+
+
+# The page names the place it searched from, so a wrong city is visible at a
+# glance instead of hiding in the result addresses. Nominatim answers first,
+# Photon second, and a spot is cached for a day on a ~5 km grid: one visitor
+# repeats searches from the same place, and Nominatim's usage policy forbids
+# being hammered for the same answer.
+REVERSE_NOMINATIM_URL = "https://nominatim.openstreetmap.org/reverse"
+REVERSE_PHOTON_URL = "https://photon.komoot.io/reverse"
+REVERSE_CACHE_TTL_SECONDS = 24 * 60 * 60
+REVERSE_CACHE_GRID_DEGREES = 0.05
+_REVERSE_CACHE: Dict[str, tuple] = {}
+_REVERSE_CACHE_MAX = 500
+
+# Smallest administrative name first: a city, then its smaller forms, and only
+# then a county or state when the point is in open country.
+_CITY_KEYS = (
+    "city", "town", "village", "municipality", "suburb",
+    "county", "state_district", "state",
+)
+
+
+def _reverse_key(lat: float, lon: float) -> str:
+    grid = REVERSE_CACHE_GRID_DEGREES
+    return f"{round(lat / grid) * grid:.3f},{round(lon / grid) * grid:.3f}"
+
+
+def _city_and_label(address: Dict[str, str], fallback: str = "") -> Optional[dict]:
+    city = ""
+    for key in _CITY_KEYS:
+        value = (address.get(key) or "").strip()
+        if value:
+            city = value
+            break
+    if not city and fallback:
+        city = fallback
+    if not city:
+        return None
+    state = (address.get("state") or "").strip()
+    label = f"{city}, {state}" if state and state.lower() != city.lower() else city
+    return {"city": city, "label": label}
+
+
+def _reverse_nominatim(lat: float, lon: float) -> Optional[dict]:
+    params = urllib.parse.urlencode(
+        {"lat": f"{lat:.6f}", "lon": f"{lon:.6f}", "format": "jsonv2", "zoom": 10, "addressdetails": 1}
+    )
+    request = urllib.request.Request(
+        REVERSE_NOMINATIM_URL + "?" + params,
+        headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+    )
+    payload = _fetch_json(request)
+    if not isinstance(payload, dict) or payload.get("error"):
+        return None
+    first = (payload.get("display_name") or "").split(",")
+    return _city_and_label(payload.get("address") or {}, first[0].strip() if first else "")
+
+
+def _reverse_photon(lat: float, lon: float) -> Optional[dict]:
+    params = urllib.parse.urlencode({"lat": lat, "lon": lon, "limit": 1, "lang": "en"})
+    request = urllib.request.Request(
+        REVERSE_PHOTON_URL + "?" + params,
+        headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+    )
+    payload = _fetch_json(request)
+    features = payload.get("features") if isinstance(payload, dict) else None
+    if not isinstance(features, list) or not features:
+        return None
+    props = features[0].get("properties") or {}
+    address = {
+        "city": props.get("city"),
+        "county": props.get("county"),
+        "state": props.get("state"),
+    }
+    return _city_and_label(address, (props.get("name") or "").strip())
+
+
+def reverse_geocode(lat: float, lon: float) -> Optional[dict]:
+    """Return {city, label} for these coordinates, or None when no geocoder could name it."""
+    key = _reverse_key(lat, lon)
+    cached = _REVERSE_CACHE.get(key)
+    if cached and cached[0] > time.monotonic():
+        return cached[1]
+
+    result = None
+    errors = []
+    for geocoder, name in ((_reverse_nominatim, "Nominatim"), (_reverse_photon, "Photon")):
+        try:
+            result = geocoder(lat, lon)
+        except GeocodeError as exc:
+            logger.warning("%s reverse geocode failed, trying the next geocoder: %s", name, exc)
+            errors.append(exc)
+            continue
+        if result is not None:
+            break
+    if result is None and errors:
+        raise errors[0]
+
+    if len(_REVERSE_CACHE) >= _REVERSE_CACHE_MAX:
+        _REVERSE_CACHE.pop(next(iter(_REVERSE_CACHE)))
+    _REVERSE_CACHE[key] = (time.monotonic() + REVERSE_CACHE_TTL_SECONDS, result)
+    return result
 
 
 def geocode(query: str) -> Optional[dict]:

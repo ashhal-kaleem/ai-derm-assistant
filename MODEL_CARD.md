@@ -17,9 +17,12 @@
 - **Exact configuration:** [`backend/checkpoints/v3/model_v3.json`](backend/checkpoints/v3/model_v3.json).
   `GET /health` on a deployment reports `model_version`, `model_mode`,
   `active_members`, `expected_members`, and `degraded`. The metrics below
-  apply only when `model_mode` is `full_ensemble`. A `compact` deployment
-  (a subset of members) has no validated metrics and reports
-  `degraded: true`.
+  apply only when `model_mode` is `full_ensemble`. Serving variants report
+  their own mode and carry their own measured metrics below:
+  `full_ensemble_selective_int8` (ConvNeXt dynamic INT8 + EffNet fp32 +
+  EVA02 INT8, the production worker variant since 2026-12-25) and
+  `compact` (EVA02 INT8 only, `degraded: true`). Neither variant may be
+  presented with the full-ensemble metrics.
 
 ## Intended use
 
@@ -73,6 +76,32 @@ Held-out test split, 1,975 images, EVA02 INT8 + 4-view TTA + temperature +
 Without the melanoma threshold (plain argmax): accuracy 0.8557, macro F1
 0.7722, ECE 0.0289, with lower melanoma recall. The threshold trades
 overall accuracy for catching more melanomas.
+
+## Measured performance (serving variants, same test split)
+
+Free hosting cannot hold the fp32 ensemble: Vercel serverless measured
+~88 s/prediction and the Railway Free worker (512 MB RAM) OOM-killed at
+521 MB peak (2026-12-25). INT8 candidates were evaluated on the exact
+held-out split (n=1,975, same TTA/temperature/threshold). Both failed a
+pre-set gate of at most 0.01 drop in accuracy, macro F1, and melanoma
+recall versus the fp32 configuration — macro F1 fell ~0.05 in each,
+driven by rare-class recall (df 0.27, akiec ~0.50). Production serves
+the selective variant anyway because it beats compact mode on every
+metric and keeps melanoma recall above the fp32 configuration; it is
+labelled `dermassist-v3-ensemble-selint8` /
+`full_ensemble_selective_int8` so it never claims the metrics above.
+
+| Variant | Weights | Accuracy | Macro F1 | Mel recall | Malignant AUC | ECE |
+|---|---|---|---|---|---|---|
+| Selective INT8 (ConvNeXt INT8 + EffNet fp32 + EVA02 INT8) | 139.4 MB | 0.8294 | 0.7127 | 0.8691 | 0.9489 | 0.0341 |
+| Compact (EVA02 INT8 only; production until 2026-12-22) | 30.2 MB | 0.7706 | 0.6594 | 0.8639 | 0.9323 | 0.0958 |
+| All-INT8 best (ConvNeXt dyn + EffNet static + EVA02; not deployed) | 81.6 MB | 0.8370 | 0.7135 | 0.8429 | 0.9467 | 0.0343 |
+
+Rejected during evaluation: static-quantized ConvNeXt (solo melanoma
+recall 0.0 at n=250), EffNet INT8 in either form (melanoma recall loss),
+cross-image batching (changed probabilities). Restoring the exact fp32
+configuration on free hosting (lazy per-member loading) remains open
+work; until then the selective numbers above are the production truth.
 
 These are internal held-out numbers on dermatoscopic images from the same
 dataset distribution. They are not clinical validation, not phone-photo

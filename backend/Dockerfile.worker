@@ -1,36 +1,27 @@
-# Standalone DermAssist v3 inference worker.
+# Standalone DermAssist v3 inference worker — SELECTIVE INT8 variant.
 #
-# Why: the full three-member ensemble takes ~88 s on Vercel serverless CPU
-# (measured 2026-12-25) versus ~6.4 s on 2 real CPU cores. The Vercel
-# backend delegates to this worker via INFERENCE_WORKER_URL; the validated
-# model configuration is identical either way.
+# Why selective: fp32 ensemble OOM-killed on Railway Free 512 MB
+# (2026-12-25: idle 449-471 MB, peak 521 MB, 502 after 45 s). EffNet INT8
+# (dynamic and static) hurt melanoma recall badly in eval; ConvNeXt dynamic
+# INT8 was strong solo. So: ConvNeXt INT8 + EffNet fp32 + EVA02 INT8,
+# weights 222.5 MB -> 139.4 MB.
+#
+# The INT8 ConvNeXt is produced at image-build time from the SHA-verified
+# fp32 file with pinned onnx/onnxruntime, and the build FAILS unless the
+# quantized output SHA-256 equals the exact artifact that was evaluated
+# (64211878...). No binary blob is committed to the repo.
 #
 # Build context is backend/:
 #   docker build -f Dockerfile.worker -t dermassist-worker .
-#   docker run -p 8000:8000 -e INFERENCE_WORKER_TOKEN=<secret> dermassist-worker
-#
-# Model weights are Git LFS objects in the repo, so a plain clone/checkout
-# may contain pointer files. The build downloads the real .onnx files from
-# GitHub's LFS media endpoint and verifies each against the SHA-256 in its
-# LFS pointer, so a wrong or truncated download fails the build instead of
-# silently serving a degraded model.
-FROM python:3.12-slim
 
-WORKDIR /app
-ENV PYTHONPATH=/app \
-    PYTHONUNBUFFERED=1 \
-    ENVIRONMENT=production \
-    ONNX_THREADS=2
-
-COPY requirements-worker.txt .
-RUN pip install --no-cache-dir -r requirements-worker.txt
-
-COPY src ./src
+# ---- builder: download + verify + quantize ----
+FROM python:3.12-slim AS builder
+WORKDIR /build
+RUN pip install --no-cache-dir onnx==1.24.0 onnxruntime==1.32.0 numpy==1.26.4
 COPY checkpoints/v3/model_v3.json ./checkpoints/v3/model_v3.json
-
 ARG MODEL_BASE=https://media.githubusercontent.com/media/ashhal-kaleem/ai-derm-assistant/main/backend/checkpoints/v3
 RUN python - <<'PY'
-import hashlib, os, urllib.request
+import hashlib, json, os, urllib.request
 
 models = {
     "convnextv2_tiny.onnx": "56608e34f025be94108a7e3cbf1da2640997f5c87d7359435586820c237d9fa8",
@@ -46,12 +37,52 @@ for name, expected_sha in models.items():
     if digest != expected_sha:
         raise SystemExit(f"{name}: sha256 {digest} != expected {expected_sha}")
     print(f"{name} ok ({os.path.getsize(dest)} bytes)", flush=True)
+
+# Selective quantization: ConvNeXt only. EffNet stays fp32 (INT8 hurt
+# melanoma recall in eval), EVA02 already INT8.
+from onnxruntime.quantization import QuantType, quantize_dynamic
+src = "checkpoints/v3/convnextv2_tiny.onnx"
+dst = "checkpoints/v3/convnextv2_tiny_int8.onnx"
+quantize_dynamic(src, dst, weight_type=QuantType.QInt8)
+digest = hashlib.sha256(open(dst, "rb").read()).hexdigest()
+expected = "642118785bf58d141bd801d46b2e2ddc58c2a5514adaea81f590b3a08d73157e"
+if digest != expected:
+    raise SystemExit(f"quantized convnext sha256 {digest} != evaluated artifact {expected}")
+print(f"convnextv2_tiny_int8.onnx ok ({os.path.getsize(dst)} bytes)", flush=True)
+os.remove(src)  # fp32 ConvNeXt must not ship in the runtime image
+
+# Point the serving config at the selective artifact set. Temperature,
+# threshold, TTA, preprocessing unchanged. Metrics fields are updated in
+# the repo config once the eval gate verdict is in; model_version marks
+# this variant so /health never claims the fp32-config identity.
+cfg_path = "checkpoints/v3/model_v3.json"
+cfg = json.load(open(cfg_path))
+for m in cfg["members"]:
+    if m["name"] == "convnextv2_tiny":
+        m["file"] = "convnextv2_tiny_int8.onnx"
+        m["precision"] = "int8-dynamic (QInt8 weights)"
+cfg["model_version"] = "dermassist-v3-ensemble-selint8"
+cfg["serving_variant"] = "selective_int8"
+json.dump(cfg, open(cfg_path, "w"), indent=1)
+print("config patched for selective INT8", flush=True)
 PY
+
+# ---- runtime ----
+FROM python:3.12-slim
+WORKDIR /app
+ENV PYTHONPATH=/app \
+    PYTHONUNBUFFERED=1 \
+    ENVIRONMENT=production \
+    ONNX_THREADS=2
+COPY requirements-worker.txt .
+RUN pip install --no-cache-dir -r requirements-worker.txt
+COPY src ./src
+COPY --from=builder /build/checkpoints ./checkpoints
 
 # Fail the build if any member is missing or a pointer file.
 RUN python -c "\
 import os,sys; \
-files=['convnextv2_tiny.onnx','effnetv2_s.onnx','eva02_small_int8.onnx']; \
+files=['convnextv2_tiny_int8.onnx','effnetv2_s.onnx','eva02_small_int8.onnx']; \
 bad=[f for f in files if os.path.getsize('checkpoints/v3/'+f)<1000000]; \
 sys.exit(f'model files missing/pointer: {bad}') if bad else print('all 3 model files present')"
 

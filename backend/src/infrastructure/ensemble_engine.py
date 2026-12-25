@@ -134,7 +134,12 @@ class V3EnsembleEngine:
         if not self.sessions:
             return "unavailable"
         if len(self.active_members) == len(self.expected_member_names):
-            return "full_ensemble"
+            # A serving variant (e.g. selective INT8 quantization of one
+            # member) is all three members but not the identical validated
+            # fp32 configuration, so health must not claim plain
+            # "full_ensemble" for it.
+            variant = self.config.get("serving_variant")
+            return f"full_ensemble_{variant}" if variant else "full_ensemble"
         return "compact"
 
     @property

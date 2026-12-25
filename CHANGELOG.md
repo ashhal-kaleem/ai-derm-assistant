@@ -17,6 +17,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SHA-256-verified at image build. Worker `/health` reports exact members
   and degraded state; `/infer` fails closed in production without a token.
   Frontend scan timeout raised 45 s -> 120 s to cover free-host wake-up.
+- Selective-INT8 worker variant (`dermassist-v3-ensemble-selint8`,
+  `model_mode: "full_ensemble_selective_int8"`): the fp32 ensemble
+  OOM-killed on Railway Free (512 MB; peak 521 MB measured 2026-12-25)
+  after ~88 s/prediction on Vercel, so the worker image now quantizes
+  ConvNeXt-V2-T to dynamic INT8 at build time (build fails unless the
+  output SHA-256 equals the evaluated artifact), keeps EfficientNetV2-S
+  fp32 and EVA02-S INT8 (weights 222.5 MB -> 139.4 MB). Full-split
+  evaluation (n=1,975): accuracy 0.8294, macro F1 0.7127, melanoma
+  recall 0.8691, malignant AUC 0.9489 — macro F1 misses the pre-set
+  <=0.01-drop gate versus the fp32 configuration, so the variant reports
+  its own mode/version and metrics (MODEL_CARD.md) and never the
+  full-ensemble numbers. Compact EVA02-only remains the fallback.
 
 ### Fixed
 - Production `/predict` timed out on Vercel (no response within 90-120 s,

@@ -23,9 +23,9 @@ def _image_bytes():
 def test_worker_health_reports_model_configuration():
     client = TestClient(worker.worker_app)
     data = client.get("/health").json()
-    assert data["model_mode"] in {"full_ensemble", "compact", "unavailable"}
+    assert data["model_mode"] in {"full_ensemble", "full_ensemble_selective_int8", "compact", "unavailable"}
     assert set(data["active_members"]) <= set(data["expected_members"])
-    if data["model_mode"] == "full_ensemble":
+    if data["model_mode"] in {"full_ensemble", "full_ensemble_selective_int8"}:
         assert data["degraded"] is False
         assert data["status"] == "healthy"
     else:
@@ -56,3 +56,20 @@ def test_worker_infer_rejects_wrong_token(monkeypatch):
         headers={"Authorization": "Bearer wrong-token"},
     )
     assert response.status_code == 401
+
+
+def test_selective_int8_variant_mode_is_not_plain_full_ensemble():
+    """All three members with one quantized must not claim the validated
+    fp32 configuration identity in /health."""
+    from src.infrastructure.ensemble_engine import V3EnsembleEngine
+
+    engine = object.__new__(V3EnsembleEngine)
+    engine.worker_url = None
+    engine.sessions = {"a": object(), "b": object(), "c": object()}
+    engine.active_members = [{"name": n} for n in ("a", "b", "c")]
+    engine.config = {
+        "members": [{"name": n} for n in ("a", "b", "c")],
+        "serving_variant": "selective_int8",
+    }
+    assert engine.mode == "full_ensemble_selective_int8"
+    assert engine.degraded is False

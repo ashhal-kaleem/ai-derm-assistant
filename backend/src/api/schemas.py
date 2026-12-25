@@ -59,7 +59,7 @@ class HealthResponse(BaseModel):
     # metrics apply only when model_mode is "full_ensemble"; a compact
     # deployment must be visible here rather than inferred from config.
     model_version: str = "unknown"
-    model_mode: str = "unavailable"  # full_ensemble | compact | worker | unavailable
+    model_mode: str = "unavailable"  # full_ensemble | full_ensemble_selective_int8 | compact | worker | unavailable
     active_members: List[str] = Field(default_factory=list)
     expected_members: List[str] = Field(default_factory=list)
     degraded: bool = True

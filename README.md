@@ -4,11 +4,17 @@
 
 Open-source skin-lesion screening assistant trained on the HAM10000
 benchmark, being developed toward a free, non-commercial product for real
-users. Upload a lesion image (with optional age, sex, and anatomical site)
-and get a calibrated 7-class prediction, a risk tier, an
-occlusion-sensitivity heatmap, a plain-language educational summary, a PDF
-report, and a nearby-clinic finder. Code is Apache-2.0; the trained weights
-are CC BY-NC 4.0 (non-commercial) — see [NOTICE](NOTICE) and
+users.
+
+**Live demo:** [ai-derm-assistant.vercel.app](https://ai-derm-assistant.vercel.app)
+· API health: [ai-derm-assistant-api.vercel.app/health](https://ai-derm-assistant-api.vercel.app/health)
+
+Take a photo with the in-page camera (or upload one, with optional age, sex,
+and anatomical site) and get a calibrated 7-class prediction, a risk tier,
+and an occlusion-sensitivity heatmap **together in one response**, plus a
+plain-language educational summary in the downloadable PDF report and an
+area-specific nearby-clinic finder with directions. Code is Apache-2.0; the
+trained weights are CC BY-NC 4.0 (non-commercial) — see [NOTICE](NOTICE) and
 [MODEL_CARD.md](MODEL_CARD.md).
 
 > **Medical notice:** DermAssist AI is currently an educational and
@@ -22,7 +28,7 @@ are CC BY-NC 4.0 (non-commercial) — see [NOTICE](NOTICE) and
 
 ## Model
 
-The production model (`dermassist-v3-ensemble`) is a three-member ONNX
+The validated model (`dermassist-v3-ensemble`) is a three-member ONNX
 ensemble. Each member takes the image plus 19 metadata features
 (age, sex, anatomical site):
 
@@ -62,16 +68,41 @@ trades overall accuracy for catching more melanomas.
 > **Which configuration is serving?** The metrics above are for the full
 > three-member ensemble only. Do not infer a deployment's configuration
 > from this README: `GET /health` reports `model_version`, `model_mode`
-> (`full_ensemble`, `compact`, `worker`, or `unavailable`),
-> `active_members`, `expected_members`, and `degraded`. A `compact`
-> deployment (a subset of members, e.g. only EVA02-S INT8) has no validated
-> metrics, reports `degraded: true`, and its `model_version` says so
-> (e.g. `dermassist-v3-ensemble-compact-eva02_small`). Prediction responses
-> also carry `model_version`.
+> (`full_ensemble`, `full_ensemble_selective_int8`, `compact`, `worker`, or
+> `unavailable`), `active_members`, `expected_members`, and `degraded`.
+> Prediction responses also carry `model_version`.
 
-Measured latency for the full ensemble with heatmap was ~6.4 s per prediction
-on 2 CPU cores (peak RAM 439 MB). Production latency is whatever the live
-deployment measures; it is not claimed here.
+### Serving variants, measured on the same held-out split
+
+Free hosting could not hold the full ensemble: on Vercel it took ~88 s per
+prediction, and on a 512 MB Railway worker it was OOM-killed during
+inference (idle memory 449–471 MB of 512 MB). INT8 variants were therefore
+evaluated on the full 1,975-image test split against a pre-set gate
+(macro F1 ≥ 0.7524, melanoma recall ≥ 0.8434, accuracy ≥ 0.8259), and every
+candidate that reached a host had to pass a production smoke test before
+serving. Results at the 0.34 melanoma threshold:
+
+| Variant | Weights | Accuracy | Macro F1 | Melanoma recall | Malignant AUC | Outcome |
+|---|---:|---:|---:|---:|---:|---|
+| Full ensemble (validated config) | 222.5 MB | 0.8359 | 0.7624 | 0.8534 | 0.950 | Lab reference; too heavy for free hosts |
+| Selective INT8 (ConvNeXt INT8 + EffNet fp32 + EVA02 INT8) | 139.4 MB | 0.8294 | 0.7127 | 0.8691 | 0.9489 | Gate failed on macro F1; smoke test OOM-killed at 452/512 MB idle |
+| All-INT8 (ConvNeXt dyn + EffNet static + EVA02) | 81.6 MB | 0.8370 | 0.7135 | 0.8429 | 0.9467 | Gate failed; not deployed |
+| **Compact EVA02-S INT8 only (production today)** | **30.2 MB** | **0.7706** | **0.6594** | **0.8639** | **0.9323** | **Serving; `/health` reports `model_mode: "compact"`, `degraded: true`** |
+
+The compact variant keeps melanoma recall close to the ensemble but is
+weaker on rare classes (macro F1 0.6594 vs 0.7624) — that trade-off is
+stated, not hidden: production health and prediction responses name the
+compact model version. A two-member EffNet-fp32 + EVA02 variant measured
+accuracy 0.8066 / macro F1 0.6891 / melanoma recall 0.8639 offline and is
+the next candidate, behind the same smoke-test gate. Full evaluation
+detail is in [MODEL_CARD.md](MODEL_CARD.md); the deployment story is in
+[`docs/worker-deployment.md`](docs/worker-deployment.md).
+
+Production scan latency (compact, heatmap inline, synthetic smoke image,
+2026-12-25) measured 13.3 s warm; free-tier CPU variance means cold or
+busy scans can take materially longer. The scan page warms the backend on
+mount, uploads are shrunk to 1024 px before sending, and the Groq summary
+is generated lazily at PDF-download time so it never blocks a scan.
 
 ## Architecture
 
@@ -80,11 +111,23 @@ React + Vite frontend (Vercel)
         │  HTTPS / JSON + multipart upload
         ▼
 FastAPI backend (Vercel serverless, Python 3.12)
-  ├─ ONNX Runtime inference (v3 ensemble / compact INT8 / remote worker)
-  ├─ Groq educational summary (static knowledge-card fallback)
-  ├─ Supabase Auth + Postgres + Storage (scan history)
-  ├─ Clinic search: OpenStreetMap Overpass, plus a bundled Pakistan snapshot (cached)
+  ├─ ONNX Runtime inference (compact EVA02 INT8 in production;
+  │  full ensemble / selective INT8 / remote worker supported)
+  ├─ Groq educational summary, lazy at PDF time (static fallback)
+  ├─ Supabase Postgres + Storage (scan records)
+  ├─ Clinic fallback: bundled Pakistan OSM snapshot + live Overpass
   └─ ReportLab PDF report generation
+
+Clinic search runs in the browser first: Photon (dermatology names to
+25 km) and Overpass (everything within 10 km) in parallel, whichever
+answers first renders immediately and the merged list replaces it;
+results are cached 10 minutes per ~1 km area. The backend `/clinics`
+snapshot tier is the last fallback. The camera is a fixed
+full-viewport portion on laptop and mobile (no page scroll), and the
+capture is cropped to exactly the framed portion. The frontend has no
+login/history screens; routes are `/`, `/scan`, `/result`, `/clinics`,
+`/about`. Motion is a CSS layer that fully disables itself under
+`prefers-reduced-motion`.
 ```
 
 Backend layering: `api/` (routes, schemas) → `services/` (inference, history,
@@ -105,11 +148,13 @@ headers, and request-id access logs that never log bodies or query strings.
 | Endpoint | What it does |
 |---|---|
 | `GET /health` | Status, ONNX loaded, exact `model_version`/`model_mode`/`active_members`/`degraded`, Groq/Supabase configured flags |
-| `POST /predict` | Image + optional age/sex/site → calibrated probabilities, risk tier, heatmap, summary |
+| `POST /predict` | Image + optional age/sex/site → calibrated probabilities, risk tier, and heatmap in one response. Query flags: `include_heatmap` (default true), `generate_summary` (frontend sends false; summary is lazy), `save_to_cloud` |
+| `POST /heatmap` | Standalone occlusion heatmap for an image + target class (explainability only; never changes the prediction) |
 | `POST /clinical-summary` | Plain-language educational summary for a result |
 | `POST /report` | PDF report for a result |
 | `GET/POST /history`, `GET /history/lesions`, `GET /history/{lesion_id}` | Longitudinal lesion history (Supabase Auth) |
-| `GET /clinics` | Nearby dermatology clinics from OpenStreetMap Overpass, with a bundled Pakistan snapshot answering first inside Pakistan |
+| `GET /clinics` | Backend clinic fallback: bundled Pakistan OSM snapshot topped up from live Overpass (the page's primary search is browser-side Photon + Overpass in parallel) |
+| `GET /geocode` | Typed-place resolution for the clinic finder (Nominatim, Photon fallback) |
 | `POST /feedback`, `GET /feedback/summary` | Result feedback; summary is admin-only |
 
 ## Run it locally
@@ -144,74 +189,80 @@ configured.
 ### Tests
 
 ```bash
-cd backend && python -m pytest -q          # 53 test functions
+cd backend && python -m pytest -q          # 130 test functions
 python ../scripts/security_audit.py        # from backend/, PYTHONPATH=.
 cd frontend && npm run lint && npm run build
 ```
 
-CI (`.github/workflows/backend-tests.yml`) runs the backend tests, the
-security audit, ruff, and the frontend lint + build on pushes to `main`/`Dev`
-and on pull requests.
+CI (`.github/workflows/backend-tests.yml`, badge above) runs the backend
+tests with real LFS weights, the security audit, ruff, and the frontend
+production build on pushes to `main`/`Dev` and on pull requests. Note the
+local suite needs `git lfs pull` first: with LFS pointer files instead of
+weights, the model-loading tests fail locally while passing in CI.
 
 ## Deployment status
 
-The backend runs on Vercel. `GET /health` on a deployment is the source of
-truth for that deployment: it reports the exact model configuration serving
-(`model_mode`, `active_members`, `degraded`), whether the ONNX model loaded,
-and whether Groq and Supabase are configured. Read it there rather than
-trusting a status written here, which goes stale as soon as an environment
-changes. The full-ensemble metrics above describe a deployment only when its
-`/health` says `model_mode: "full_ensemble"` and `degraded: false`.
+Frontend and backend both run on Vercel free tier. As of 2026-12-25 the
+production backend serves the **compact EVA02-S INT8** variant
+(`model_version: dermassist-v3-ensemble-compact-eva02_small`,
+`model_mode: "compact"`, `degraded: true`, Groq and Supabase configured),
+verified against the live `/health` endpoint that day. A Railway worker
+deployment of the selective-INT8 variant exists but is not wired into
+production: it failed its smoke test on memory, and production was
+restored to compact rather than shipping a scan that dies. Multi-member
+serving returns only behind a passing production smoke test.
 
-The deployed hostnames are not listed in this repository on purpose; take them
-from the Vercel project.
+`GET /health` remains the source of truth for any deployment — read it
+there rather than trusting a status written here, which goes stale as
+soon as an environment changes. The full-ensemble metrics above describe
+a deployment only when its `/health` says `model_mode: "full_ensemble"`
+and `degraded: false`.
 
 ## Clinic data
 
-`/clinics` answers from the live OpenStreetMap Overpass tier, with a bundled
-Pakistan snapshot in front of it inside Pakistan. There is no third-party places
-provider and no key to configure.
+The clinic finder is area-specific: with location permission it searches
+around the visitor's actual position (cached/network fix first, accuracy
+shown, IP fallback clearly labelled approximate), lists places
+**nearest-first within 10 km**, shows a "no dermatologist listed within
+10 km" note when that is the truth, and lists the nearest dermatologists
+out to 25 km below. Directions open Google Maps with the visitor's exact
+location as origin and the clinic's name + address as destination — never
+a bare pin. A typed place is resolved through the backend `/geocode`
+(Nominatim first, Photon fallback); one known gap is that typed
+"UET Lahore" currently geocodes to the Ramnagar/Faisalabad campus because
+the main campus is absent from both geocoders' candidate lists.
 
-| | |
-|---|---|
-| Live source | [OpenStreetMap Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API), dermatology tags first and then general practice / family clinic names, `around:radius,lat,lon` |
-| Licence | Data is OSM-derived: © OpenStreetMap contributors, ODbL 1.0, printed with every result |
-| Bundled snapshot | `backend/data/pakistan_health_facilities.json.gz`, an ODbL extract of OpenStreetMap pulled straight from the Overpass API for the whole country (extracted 2026-12-23). A point inside Pakistan answers from the bundle first when the bundle has a full list; a thin bundle is topped up from the live tier within a 2.5 s deadline and merged when it arrives, and a bundle with nothing in the radius falls through to the live tier alone. `data_snapshot` carries the bundle's date |
+Search tiers, fastest honest answer first:
 
-Pakistan is the only country that ships a bundle today. Which countries ship is
-the `COUNTRIES` table in `backend/src/services/clinic_dataset.py`, and adding one
-is a bundle from the builder plus a row there. A covered point starts from its
-bundle in microseconds and pays for the live tier only when the bundle is thin
-or empty. A point outside every bundle never reads one: the live tier is the
-only source there, so its empty answer is final and its failure is an outage,
-which is the cost of shipping one country's bundle rather than two. A failure is never reported as an empty area: when no mirror
-can answer, the route returns 503 with the reason (busy, broken or unreachable)
-and the page says the map service is unavailable rather than "no skin doctors
-here".
+| Tier | Source | Notes |
+|---|---|---|
+| Browser, parallel | [Photon](https://photon.komoot.io/) name searches (skin/derma/hospital/clinic…) to 25 km **and** [Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API) `around:10km` | Both start together; first answer renders immediately with a "still checking" status, merged final list replaces it. Measured near Manawan, Lahore (2026-12-25): Photon ~5.5 s, Overpass ~6.3 s, so parallel + progressive replaced a 12–25 s sequential stack. Results cached 10 min per ~1 km area |
+| Backend fallback | `GET /clinics`: bundled Pakistan snapshot (`backend/data/pakistan_health_facilities.json.gz`, OSM extract 2026-12-23) topped up from live Overpass when thin | Only when both browser tiers return nothing. `data_snapshot` carries the bundle date; a failure is a 503 with the reason, never a fake empty area |
 
-A place is badged a dermatologist from its OSM tags and name, and the name rules
-drop eye, dental, homeopathy, Ayurveda, physiotherapy and veterinary names, so an
-eye hospital is never shown as a skin doctor.
+Data is OpenStreetMap-derived: © OpenStreetMap contributors, ODbL 1.0,
+attributed with every result. No third-party places provider and no API
+key: Google Places would give richer Pakistan clinic data (5,000 free
+Nearby Searches/month at Pro fields) but requires a billing account with
+a card, which this project deliberately does not use; it is the
+documented upgrade path if that ever changes, with OSM as fallback.
 
-One radius per request: the page asks for the widest the API allows (50 km), there
-is no widening ladder, and the response carries the radius the results came from
-(`radius_km`). There is no radius control: every card shows its own distance, and
-the only thing the visitor chooses is the place, their own or a town typed into
-the field. A refused location or an empty result still leaves the map and the
-place field usable.
-
-A typed place is resolved by Nominatim first, with Photon as the fallback when
-Nominatim refuses or cannot answer. Both are free OpenStreetMap geocoders and
-neither needs a key.
+A place is badged a dermatologist from its OSM tags **and** name, and the
+name rules drop dental, eye, ENT, homeopathy, physiotherapy and
+veterinary names, so a dental centre tagged dermatology in OSM is never
+shown as a skin doctor.
 
 ## Limitations
 
 - Trained on HAM10000 dermatoscopic images; performance on ordinary phone
   photos, and across skin tones under-represented in HAM10000, is not
   validated.
-- Any compact (subset-of-members) deployment has no validated metrics; the
-  full-ensemble numbers apply only when `/health` reports
-  `model_mode: "full_ensemble"`.
+- Production currently serves the compact single-member variant. Its
+  measured metrics are in the serving-variants table above (macro F1
+  0.6594, rare-class recall is the weak point); the full-ensemble numbers
+  apply only when `/health` reports `model_mode: "full_ensemble"`.
+- Scan latency on free hosting is variable: ~13 s warm measured, cold or
+  busy scans can take much longer. The heatmap is occlusion-based
+  explainability, not evidence of where disease is.
 - No external, prospective, phone-photo, or skin-tone-stratified validation
   has been done yet; internal held-out metrics are not clinical validation.
 - The educational summary is generated text (Groq) with a static fallback; it
@@ -223,7 +274,7 @@ neither needs a key.
 
 ```
 backend/    FastAPI API, ONNX inference, tests, checkpoints/v3 (Git LFS)
-frontend/   React + Vite UI (scan, result, history, clinic finder)
+frontend/   React + Vite UI (home, scan/camera, result, clinics, about)
 training/   v3 ensemble training, ONNX export, parity, INT8 quantization
 docs/       PRD, architecture, Supabase schema
 scripts/    security audit, Supabase backup, endpoint benchmark

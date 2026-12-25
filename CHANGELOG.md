@@ -8,6 +8,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Heatmap is inline with the result again (owner decision 2026-12-25,
+  same day as the entry below): the frontend requests
+  `generate_summary=false` only, so result + occlusion heatmap arrive in
+  one response; `POST /heatmap` remains as a fallback path and the
+  summary stays lazy for the PDF. Warm compact smoke with inline
+  heatmap: 13.3 s. Scan page also warms the backend on mount, uploads
+  shrink to 1024 px, ONNX threads default to 1.
+- Camera is a fixed full-viewport portion on laptop and mobile
+  (`100dvh`, body scroll locked, frame sized from width and remaining
+  height: 4:3 landscape, 3:4 portrait phones); capture crops to the
+  framed portion instead of the native sensor area.
+- Clinic search runs Photon and Overpass in parallel in the browser,
+  renders the first tier progressively, and caches 10 minutes per
+  ~1 km area (measured Photon 5.5 s / Overpass 6.3 s near Manawan;
+  the old sequential flow stacked to 12-25 s+). Ranking, 10 km
+  nearest-first list, 25 km dermatologist section, dental guard, and
+  name+address directions are unchanged.
+- Animation pass in the existing motion layer: probability bars grow
+  to their true values staggered, heatmap delay removed, camera modal
+  settles in, clinic pins pop in, status/button/drop micro-motion;
+  all covered by `prefers-reduced-motion`.
+- README rewritten to current truth: live links, serving-variant
+  metrics table (full / selective INT8 / all-INT8 / compact
+  production), deployment status dated 2026-12-25, browser-first
+  clinic tiers, corrected test count (130) and CI description.
+
+### Changed (superseded same day)
 - Scan result returns before the decoration: `/predict` accepts
   `include_heatmap=false` and the frontend now requests
   `generate_summary=false&include_heatmap=false`, so neither the

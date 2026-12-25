@@ -1,0 +1,60 @@
+# Standalone DermAssist v3 inference worker.
+#
+# Why: the full three-member ensemble takes ~88 s on Vercel serverless CPU
+# (measured 2026-12-25) versus ~6.4 s on 2 real CPU cores. The Vercel
+# backend delegates to this worker via INFERENCE_WORKER_URL; the validated
+# model configuration is identical either way.
+#
+# Build context is backend/:
+#   docker build -f Dockerfile.worker -t dermassist-worker .
+#   docker run -p 8000:8000 -e INFERENCE_WORKER_TOKEN=<secret> dermassist-worker
+#
+# Model weights are Git LFS objects in the repo, so a plain clone/checkout
+# may contain pointer files. The build downloads the real .onnx files from
+# GitHub's LFS media endpoint and verifies each against the SHA-256 in its
+# LFS pointer, so a wrong or truncated download fails the build instead of
+# silently serving a degraded model.
+FROM python:3.12-slim
+
+WORKDIR /app
+ENV PYTHONPATH=/app \
+    PYTHONUNBUFFERED=1 \
+    ENVIRONMENT=production \
+    ONNX_THREADS=2
+
+COPY requirements-worker.txt .
+RUN pip install --no-cache-dir -r requirements-worker.txt
+
+COPY src ./src
+COPY checkpoints/v3/model_v3.json ./checkpoints/v3/model_v3.json
+
+ARG MODEL_BASE=https://media.githubusercontent.com/media/ashhal-kaleem/ai-derm-assistant/main/backend/checkpoints/v3
+RUN python - <<'PY'
+import hashlib, os, urllib.request
+
+models = {
+    "convnextv2_tiny.onnx": "56608e34f025be94108a7e3cbf1da2640997f5c87d7359435586820c237d9fa8",
+    "effnetv2_s.onnx": "80e029a924c26af969a404578eaa883cea9d0d93955851d4e39b848f1474671d",
+    "eva02_small_int8.onnx": "13cfe804fd5a2fccd490c11debfb1b38a84499f47342886d0e3f7d13aeaf1b09",
+}
+base = os.environ["MODEL_BASE"]
+for name, expected_sha in models.items():
+    dest = f"checkpoints/v3/{name}"
+    print(f"downloading {name} ...", flush=True)
+    urllib.request.urlretrieve(f"{base}/{name}", dest)
+    digest = hashlib.sha256(open(dest, "rb").read()).hexdigest()
+    if digest != expected_sha:
+        raise SystemExit(f"{name}: sha256 {digest} != expected {expected_sha}")
+    print(f"{name} ok ({os.path.getsize(dest)} bytes)", flush=True)
+PY
+
+# Fail the build if any member is missing or a pointer file.
+RUN python -c "\
+import os,sys; \
+files=['convnextv2_tiny.onnx','effnetv2_s.onnx','eva02_small_int8.onnx']; \
+bad=[f for f in files if os.path.getsize('checkpoints/v3/'+f)<1000000]; \
+sys.exit(f'model files missing/pointer: {bad}') if bad else print('all 3 model files present')"
+
+EXPOSE 8000
+# Hosts like Render/Railway inject $PORT; default 8000 locally.
+CMD ["sh", "-c", "uvicorn src.api.worker:worker_app --host 0.0.0.0 --port ${PORT:-8000} --workers 1"]

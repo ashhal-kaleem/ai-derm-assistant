@@ -56,7 +56,8 @@ class Settings(BaseSettings):
     DEFAULT_TEMPERATURE: float = 1.0
     INFERENCE_WORKER_URL: Optional[str] = None  # optional external ONNX worker base URL
     INFERENCE_WORKER_TOKEN: Optional[str] = Field(default=None, repr=False)
-    INFERENCE_WORKER_TIMEOUT_SECONDS: float = 25.0
+    # Covers a free-host worker waking from idle plus inference.
+    INFERENCE_WORKER_TIMEOUT_SECONDS: float = 90.0
     
     # Groq LPU Clinical Narrative (Secret masked in __repr__)
     GROQ_API_KEY: Optional[str] = Field(default=None, repr=False)

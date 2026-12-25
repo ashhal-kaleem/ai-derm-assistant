@@ -239,16 +239,18 @@ export default function Scan({ navigate }) {
 
     setAnalyzing(true);
     setStatus({
-      text: "Analysing the photo. This usually takes about 15 seconds.",
+      text: "Analysing the photo. This usually takes about 15 seconds; the first scan after a quiet period can take longer while the service wakes up.",
       kind: "busy",
     });
     const stopProgress = startProgress(progressRef.current);
 
     // A request that never comes back would leave the page saying "Analysing"
-    // forever, so give up after 45 s and hand the button back.
+    // forever, so give up after 120 s and hand the button back. The budget
+    // covers the inference worker waking from idle (~1 min on the free
+    // host) plus the prediction itself; warm scans take seconds.
     const controller = new AbortController();
     abortRef.current = controller;
-    const giveUp = setTimeout(() => controller.abort(), 45000);
+    const giveUp = setTimeout(() => controller.abort(), 120000);
 
     try {
       let file = selected.size > MAX_BYTES ? await downscale(selected) : selected;

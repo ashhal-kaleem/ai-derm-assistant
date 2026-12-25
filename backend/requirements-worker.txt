@@ -1,0 +1,13 @@
+# Minimal deps for the standalone inference worker (src.api.worker).
+# The full backend also needs Groq/Supabase/ReportLab; the worker does not,
+# and a smaller image matters on free-tier hosts with 512 MB RAM.
+onnxruntime==1.32.0
+numpy==1.26.4
+Pillow==13.0.0
+pydantic==2.14.4
+pydantic-settings==2.16.3
+python-dotenv==1.2.4
+fastapi==0.165.0
+python-multipart==0.0.34
+httpx==0.28.1
+uvicorn==0.54.0

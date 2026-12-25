@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Standalone inference worker packaging (`backend/Dockerfile.worker`,
+  `backend/requirements-worker.txt`, Render Blueprint `render.yaml`,
+  `docs/worker-deployment.md`): the full validated ensemble runs on a
+  container host and the Vercel backend delegates via
+  `INFERENCE_WORKER_URL`, because Vercel serverless CPU measured ~88 s per
+  prediction. Model files are downloaded from GitHub LFS media and
+  SHA-256-verified at image build. Worker `/health` reports exact members
+  and degraded state; `/infer` fails closed in production without a token.
+  Frontend scan timeout raised 45 s -> 120 s to cover free-host wake-up.
+
 ### Fixed
 - Production `/predict` timed out on Vercel (no response within 90-120 s,
   measured 2026-12-25) even though `/health` reported the full ensemble

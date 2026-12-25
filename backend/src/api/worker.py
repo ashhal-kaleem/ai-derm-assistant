@@ -7,6 +7,7 @@ from typing import Any, Dict, Optional
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile, status
 from PIL import Image, ImageOps
+from starlette.concurrency import run_in_threadpool
 
 from src.core.config import get_settings
 from src.infrastructure.ensemble_engine import V3EnsembleEngine
@@ -20,6 +21,14 @@ worker_app = FastAPI(title="DermAssist AI — v3 Inference Worker", docs_url=Non
 def _check_worker_auth(authorization: Optional[str]) -> None:
     expected = settings.INFERENCE_WORKER_TOKEN
     if not expected:
+        # A public worker without a token is an open inference endpoint
+        # anyone can burn. Fail closed in production; local dev may run
+        # tokenless.
+        if settings.ENVIRONMENT == "production":
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Worker token is not configured.",
+            )
         return
     token = ""
     if authorization and authorization.lower().startswith("bearer "):
@@ -30,7 +39,15 @@ def _check_worker_auth(authorization: Optional[str]) -> None:
 
 @worker_app.get("/health")
 def worker_health() -> Dict[str, Any]:
-    return {"loaded": engine.loaded, "model_version": engine.model_version}
+    return {
+        "status": "healthy" if engine.loaded and not engine.degraded else "degraded",
+        "loaded": engine.loaded,
+        "model_version": engine.model_version,
+        "model_mode": engine.mode,
+        "active_members": engine.active_member_names,
+        "expected_members": engine.expected_member_names,
+        "degraded": engine.degraded,
+    }
 
 
 @worker_app.post("/infer")
@@ -51,7 +68,9 @@ async def infer(
         metadata = json.loads(metadata_json) if metadata_json else {}
     except json.JSONDecodeError:
         metadata = {}
-    logits, saliency = engine.run_inference(image, metadata)
+    # CPU-bound: keep it off the event loop so /health stays answerable
+    # while a prediction runs.
+    logits, saliency = await run_in_threadpool(engine.run_inference, image, metadata)
     return {
         "logits": logits.tolist(),
         "saliency": saliency.tolist(),

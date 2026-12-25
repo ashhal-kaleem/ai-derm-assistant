@@ -52,16 +52,16 @@
 .result-btns .btn{padding:16px 26px}
 .newscan{font-size:20px;margin-left:10px}
 /* clinics */
-/* head and list share the left column, the map owns the right one, and on a
-   phone the map moves above the list so it is visible when results arrive. */
+/* One column: the head sits above the list. The page used to carry a map
+   beside the list; Google's terms require Places data on a Google map, so the
+   embedded OpenStreetMap panel is gone and the list owns the page. */
 .clinic-empty{max-width:520px;padding:4px 0 8px}
 .clinic-empty h3{font-size:22px;font-weight:400;margin-bottom:10px}
 .clinic-empty p{font-size:17px;line-height:1.45;margin-bottom:16px}
 .clinic-empty .btn{display:inline-block;margin-bottom:10px}
 .clinic-empty-hint{font-size:15px;opacity:.7}
-.clin-grid{display:grid;grid-template-columns:562px 1fr;grid-template-areas:"head map" "list map";column-gap:64px;row-gap:0;padding-top:20px;align-items:start}
+.clin-grid{display:grid;grid-template-columns:minmax(0,760px);grid-template-areas:"head" "list";row-gap:0;padding-top:20px;align-items:start}
 .clin-head{grid-area:head}
-.clin-mapcol{grid-area:map;align-self:start}
 .clin-listcol{grid-area:list}
 .clin-place{display:flex;gap:10px;margin:0 0 18px;max-width:440px}
 .clin-place input{flex:1;background:transparent;border:0;border-bottom:var(--rule);font-size:18px;padding:8px 0;font-family:inherit;color:var(--ink);border-radius:0}
@@ -73,7 +73,6 @@
 .clinic .meta{color:var(--muted);font-size:17px;margin-top:5px}
 .clinic .phone{font-size:17px;margin-top:2px}
 .dir{font-size:20px;white-space:nowrap;padding-top:4px}
-.map{width:100%;height:622px;object-fit:cover;display:block}
 /* about */
 .about-hero{text-align:center;padding-top:26px}
 .about-hero h1{font-size:86px}
@@ -96,7 +95,7 @@
 .test{font-size:20px;margin-top:22px}
 .privacy p{font-size:20px;line-height:1.35}
 .disclaimer{border:var(--rule);padding:14px 18px;font-size:17px;line-height:1.35;max-width:430px;margin:64px auto 30px}
-@media(max-width:900px){.page{padding:16px 22px 0}.home-hero,.scan-grid,.clin-grid,.result-grid,.about-cols{grid-template-columns:1fr}.clin-grid{grid-template-areas:"head" "map" "list"}.home-hero img{width:100%}.scan-grid h1{white-space:normal}.steps{grid-template-columns:1fr;gap:10px}}
+@media(max-width:900px){.page{padding:16px 22px 0}.home-hero,.scan-grid,.clin-grid,.result-grid,.about-cols{grid-template-columns:1fr}.clin-grid{grid-template-areas:"head" "list"}.home-hero img{width:100%}.scan-grid h1{white-space:normal}.steps{grid-template-columns:1fr;gap:10px}}
 .hidden{display:none!important}
 /* Interactive states the static mockup did not need. */
 .field input[type=number]{width:100%;background:transparent;border:0;border-bottom:var(--rule);font-size:20px;padding:6px 0 10px;font-family:inherit;color:var(--ink);border-radius:0}
@@ -109,14 +108,7 @@
 .status.ok{color:var(--ok)}
 .btn:disabled{opacity:.45;cursor:not-allowed}
 
-/* The map is a live OpenStreetMap embed, so it needs no crop and no border.
-   It keeps the 622px height the photograph used to have, so the column balance
-   is unchanged, and the prompt sits centred in that space until it loads. */
 .data-credit{margin-top:16px;font-size:13px;color:var(--muted);line-height:1.4}
-.map-wrap{position:relative;min-height:622px;display:flex;align-items:center}
-.map{width:100%;height:622px;border:0;background:#e8e6e0;display:block}
-.map-prompt{margin:0;width:100%;padding:34px 28px;border:1px dashed #c9c6be;color:#6b6b66;font-size:15px;line-height:1.5;text-align:center}
-@media(max-width:900px){.map-wrap{min-height:320px}.map{height:320px}}
 
 /* Phone widths: the display sizes were set for a 1312px canvas. */
 @media(max-width:700px){
@@ -151,21 +143,6 @@
   .newscan{margin-left:0}
 }
 
-/* Map: OpenStreetMap tiles with one pin per clinic, no third-party script.
-   Numbered pins match the order of the list beside them. */
-.map{position:relative;overflow:hidden}
-.map-tiles,.map-pins{position:absolute;inset:0}
-.map-tiles{z-index:1}
-.map-tiles img{position:absolute;width:256px;height:256px;user-select:none;pointer-events:none}
-.map-pins{z-index:2;pointer-events:none}
-/* A cluster keeps the first clinic's number and shows how many it stands for. */
-.pin-cluster{box-shadow:0 0 0 3px rgba(242,237,227,.85)}
-.pin-count{position:absolute;top:-7px;right:-7px;min-width:15px;height:15px;padding:0 3px;border-radius:8px;background:var(--ink);color:#f2ede3;font-size:10px;line-height:15px;text-align:center;font-weight:400}
-.pin{position:absolute;transform:translate(-50%,-50%);font:600 13px/1 ui-sans-serif,system-ui,sans-serif}
-.pin-you{width:14px;height:14px;border-radius:50%;background:#1d4ed8;border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.25)}
-.pin-clinic{width:24px;height:24px;border-radius:50%;background:#f2ede3;color:#0a0a0a;border:1.5px solid #0a0a0a;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 3px rgba(0,0,0,.25)}
-.pin-derm{background:#0a0a0a;color:#f2ede3}
-.map-credit{position:absolute;right:6px;bottom:4px;margin:0;font-size:11px;color:#333;background:rgba(255,255,255,.82);padding:1px 5px;z-index:3}
 .tag-derm{background:#0a0a0a;color:var(--paper)}
 .btn-quiet{background:transparent;color:var(--ink);border-color:#bdb9ae;margin-left:8px}
 

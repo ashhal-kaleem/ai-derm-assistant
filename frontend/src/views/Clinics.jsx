@@ -54,19 +54,27 @@ async function cityName(lat, lon) {
 // What the page says about the centre it used. The city comes first, because a
 // wrong city is the failure that matters and it has to be visible at a glance.
 function deviceNote(accuracy, city) {
-  const where = city ? "Showing clinics near " + city + ". " : "Using your location. ";
+  const where = city ? "Showing clinics near " + city + ". " : "";
   if (typeof accuracy === "number" && accuracy > 2000) {
-    return (
-      where +
-      "Your browser's location is approximate (±" +
-      Math.round(accuracy / 100) / 10 +
-      " km), so distances may be off — type your area above for an exact centre. "
-    );
+    const spread = "±" + Math.round(accuracy / 100) / 10 + " km";
+    // Without a city name the line still has to say what the centre is: the
+    // geocoder failing must not turn into a silent "Using your location".
+    return where
+      ? where +
+          "Your browser's location is approximate (" +
+          spread +
+          "), so distances may be off — type your area above for an exact centre. "
+      : "Your browser's location, accurate to about " +
+          spread +
+          " — type your area above for an exact centre. ";
   }
   if (typeof accuracy === "number") {
-    return where + "(Accurate to about ±" + Math.max(5, Math.round(accuracy)) + " m.) ";
+    return (where || "Using your location. ") +
+      "(Accurate to about ±" +
+      Math.max(5, Math.round(accuracy)) +
+      " m.) ";
   }
-  return where;
+  return where || "Using your location. ";
 }
 
 function getPosition(options) {

@@ -110,10 +110,13 @@ def test_groq_service_prompt_formatting_and_segregation():
 
     # In offline fallback, static summary includes anatomical site
     summary = service.generate_clinical_summary(pred, patient_metadata=metadata)
-    assert "Melanoma" in summary
+    # Plain-language note: class named in everyday words, self-reported
+    # site carried through, red tier urgency present.
+    assert "melanoma" in summary.lower()
     assert "Forearm" in summary
+    assert "as soon as possible" in summary.lower()
 
     # Verify fallback without metadata does not fail and omits anatomical site
     summary_no_meta = service.generate_clinical_summary(pred, patient_metadata=None)
-    assert "Melanoma" in summary_no_meta
+    assert "melanoma" in summary_no_meta.lower()
     assert "Forearm" not in summary_no_meta

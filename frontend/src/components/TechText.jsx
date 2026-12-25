@@ -226,10 +226,16 @@ const TechText = ({
       const probe = scratchCtx;
       setFont(probe, s, s.fontSize);
       let m = probe.measureText(s.text);
+      // Local change, one number: the original fits a line to 66% of its box's
+      // height. The old port this replaced fitted the heading's two lines to
+      // 78% of the block, and 66% drew the letters visibly smaller than before
+      // (81px where the old heading drew 94px worth of type on a 570px box).
+      // 80% restores the size and still leaves slack, so rounding can never
+      // push one line below the other. Everything else is the original.
       const fit = Math.min(
         1,
         (width * 0.9) / Math.max(m.actualBoundingBoxLeft + m.actualBoundingBoxRight, 1),
-        (height * 0.66) / Math.max(m.actualBoundingBoxAscent + m.actualBoundingBoxDescent, 1)
+        (height * 0.8) / Math.max(m.actualBoundingBoxAscent + m.actualBoundingBoxDescent, 1)
       );
       const size = s.fontSize * fit;
       setFont(probe, s, size);

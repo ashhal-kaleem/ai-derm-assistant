@@ -15,11 +15,12 @@ export default function Home() {
   const narrow = window.matchMedia(NARROW).matches;
 
   // TechText draws one line at a time, so the heading is two instances. Each
-  // line gets its own container height in pages.css (.tech-line-1/.tech-line-2):
-  // TechText fits the line to 66% of its container's height, so the two heights
-  // are set to give both lines the same letter size (57px cap height at 1440px,
-  // the same as the heading had before this change). letterSpacing stays at the
-  // component default, which is what the old port drew with.
+  // line gets its own container height in pages.css (.tech-line-1/.tech-line-2),
+  // sized so both lines come out at the size the heading is designed for: 94px
+  // on desktop, 54px on phones, the same on both lines. sweep keeps the reveal
+  // travelling along the line when the pointer is away, which is what the
+  // original does; letterSpacing stays at the component default, which is what
+  // the old port drew with.
   const props = {
     fontWeight: 400,
     fontSize: narrow ? 54 : 94,
@@ -29,7 +30,7 @@ export default function Home() {
     intro: "none",
     clickKick: false,
     guides: false,
-    sweep: false,
+    sweep: true,
     draggable: !narrow,
     labels: !narrow,
     specks: 14,

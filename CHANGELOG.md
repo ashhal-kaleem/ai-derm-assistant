@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Installable PWA (phase 1, no service worker): web app manifest
+  (`DermAssist` short name, standalone display), Apple touch icon and
+  iOS standalone meta tags, and the "Scan the Spot" icon (lesion blob in
+  camera focus brackets) generated as 192/512/maskable/180 PNGs at build
+  time by `frontend/scripts/generate-icons.mjs` (the repo push path is
+  text-only, so the artwork is pixel maths in a script, output
+  gitignored). The website is unchanged in the browser; installed, it
+  opens full-screen from the home screen and still needs internet for
+  scan/clinics/summary. Offline shell and an in-page install button are
+  deliberately deferred until after the viva.
+
 ### Removed
 - `render.yaml` and the Render deploy instructions in
   `docs/worker-deployment.md`. There is no Render deployment: the

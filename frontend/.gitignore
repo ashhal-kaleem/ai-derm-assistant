@@ -6,3 +6,5 @@ dist/
 .env.local
 .env.*
 !.env.example
+# Generated at build time by scripts/generate-icons.mjs
+public/icons/

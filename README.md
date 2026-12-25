@@ -2,17 +2,23 @@
 
 [![CI Checks](https://github.com/ashhal-kaleem/ai-derm-assistant/actions/workflows/backend-tests.yml/badge.svg)](https://github.com/ashhal-kaleem/ai-derm-assistant/actions/workflows/backend-tests.yml)
 
-Educational skin-lesion triage assistant trained on the HAM10000 benchmark.
-Upload a lesion image (with optional age, sex, and anatomical site) and get a
-calibrated 7-class prediction, a risk tier, an occlusion-sensitivity heatmap, a
-plain-language educational summary, a PDF report, longitudinal lesion history,
-and a nearby-clinic finder.
+Open-source skin-lesion screening assistant trained on the HAM10000
+benchmark, being developed toward a free, non-commercial product for real
+users. Upload a lesion image (with optional age, sex, and anatomical site)
+and get a calibrated 7-class prediction, a risk tier, an
+occlusion-sensitivity heatmap, a plain-language educational summary, a PDF
+report, and a nearby-clinic finder. Code is Apache-2.0; the trained weights
+are CC BY-NC 4.0 (non-commercial) — see [NOTICE](NOTICE) and
+[MODEL_CARD.md](MODEL_CARD.md).
 
-> **Medical notice:** DermAssist AI is an educational and preliminary
-> screening tool only. It is not a medical device, is not approved by the FDA
-> or CE for clinical diagnosis, and does not replace an in-person examination
-> by a certified dermatologist. Any suspicious or changing lesion must be
-> examined in person.
+> **Medical notice:** DermAssist AI is currently an educational and
+> preliminary screening tool only. It is not a medical device, is not
+> approved by the FDA, CE, or any other regulator for diagnosis or triage,
+> and does not replace an in-person examination by a certified
+> dermatologist. Any suspicious or changing lesion must be examined in
+> person. Real-user triage claims are gated on external phone-photo and
+> skin-tone validation, prospective clinical evaluation, privacy controls,
+> and a regulatory pathway — see [MODEL_CARD.md](MODEL_CARD.md).
 
 ## Model
 
@@ -53,17 +59,19 @@ Without the melanoma threshold (plain argmax) accuracy is 0.8557, macro F1
 is 0.7722, and ECE is 0.0289, but melanoma recall is lower; the threshold
 trades overall accuracy for catching more melanomas.
 
-> **Compact mode warning:** the Vercel deployment bundles only the EVA02-S
-> INT8 member (`backend/vercel.json` excludes the two fp32 members to fit the
-> serverless bundle), so unless `INFERENCE_WORKER_URL` points at a worker
-> hosting the full ensemble, production runs a single model. The metrics above
-> are for the full ensemble; validated compact-only metrics are not yet
-> measured. The API reports the active mode in `model_version`
-> (e.g. `dermassist-v3-ensemble-compact-eva02_small`).
+> **Which configuration is serving?** The metrics above are for the full
+> three-member ensemble only. Do not infer a deployment's configuration
+> from this README: `GET /health` reports `model_version`, `model_mode`
+> (`full_ensemble`, `compact`, `worker`, or `unavailable`),
+> `active_members`, `expected_members`, and `degraded`. A `compact`
+> deployment (a subset of members, e.g. only EVA02-S INT8) has no validated
+> metrics, reports `degraded: true`, and its `model_version` says so
+> (e.g. `dermassist-v3-ensemble-compact-eva02_small`). Prediction responses
+> also carry `model_version`.
 
 Measured latency for the full ensemble with heatmap was ~6.4 s per prediction
-on 2 CPU cores (peak RAM 439 MB). Compact-mode latency on Vercel has not been
-measured yet.
+on 2 CPU cores (peak RAM 439 MB). Production latency is whatever the live
+deployment measures; it is not claimed here.
 
 ## Architecture
 
@@ -96,7 +104,7 @@ headers, and request-id access logs that never log bodies or query strings.
 
 | Endpoint | What it does |
 |---|---|
-| `GET /health` | Status, whether the ONNX model loaded, Groq/Supabase configured flags |
+| `GET /health` | Status, ONNX loaded, exact `model_version`/`model_mode`/`active_members`/`degraded`, Groq/Supabase configured flags |
 | `POST /predict` | Image + optional age/sex/site → calibrated probabilities, risk tier, heatmap, summary |
 | `POST /clinical-summary` | Plain-language educational summary for a result |
 | `POST /report` | PDF report for a result |
@@ -148,9 +156,12 @@ and on pull requests.
 ## Deployment status
 
 The backend runs on Vercel. `GET /health` on a deployment is the source of
-truth for that deployment: it reports whether the ONNX ensemble loaded, and
-whether Groq and Supabase are configured. Read it there rather than trusting a
-status written here, which goes stale as soon as an environment changes.
+truth for that deployment: it reports the exact model configuration serving
+(`model_mode`, `active_members`, `degraded`), whether the ONNX model loaded,
+and whether Groq and Supabase are configured. Read it there rather than
+trusting a status written here, which goes stale as soon as an environment
+changes. The full-ensemble metrics above describe a deployment only when its
+`/health` says `model_mode: "full_ensemble"` and `degraded: false`.
 
 The deployed hostnames are not listed in this repository on purpose; take them
 from the Vercel project.
@@ -198,8 +209,11 @@ neither needs a key.
 - Trained on HAM10000 dermatoscopic images; performance on ordinary phone
   photos, and across skin tones under-represented in HAM10000, is not
   validated.
-- Compact (single-model) production mode has no validated metrics yet — see
-  the warning above.
+- Any compact (subset-of-members) deployment has no validated metrics; the
+  full-ensemble numbers apply only when `/health` reports
+  `model_mode: "full_ensemble"`.
+- No external, prospective, phone-photo, or skin-tone-stratified validation
+  has been done yet; internal held-out metrics are not clinical validation.
 - The educational summary is generated text (Groq) with a static fallback; it
   is not reviewed by a clinician per request.
 - Rate limiting and the prediction queue are in-process; they do not span
@@ -217,6 +231,19 @@ scripts/    security audit, Supabase backup, endpoint benchmark
 
 ## License
 
-No license has been granted yet; all rights are reserved by the author.
-HAM10000 is the dataset of Tschandl, Rosendahl & Kittler (2018) and remains
-under its own terms.
+Licensing is split by artifact — read [NOTICE](NOTICE) with
+[LICENSE](LICENSE) and [MODEL_CARD.md](MODEL_CARD.md):
+
+- **Source code:** Apache License 2.0. Use, modify, and redistribute,
+  including commercially, under that license.
+- **Model weights** (`backend/checkpoints/`, the `.onnx` files): **CC BY-NC
+  4.0, non-commercial only**, because they were trained on HAM10000
+  (Tschandl, Rosendahl & Kittler, 2018; dataset DOI 10.7910/DVN/DBW86T).
+  A paid app/API or other commercial deployment using these weights is not
+  permitted; commercial use needs permission from the dataset rights
+  holders or retraining on commercially licensed data. The Apache-2.0 code
+  license does not relax the weights restriction.
+- **HAM10000 dataset:** not redistributed here; it remains under its own
+  CC BY-NC 4.0 terms.
+- **Clinic/map data:** © OpenStreetMap contributors, ODbL 1.0, attributed
+  with every result.

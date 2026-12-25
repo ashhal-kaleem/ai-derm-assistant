@@ -1,0 +1,107 @@
+# Model Card — DermAssist AI v3 ensemble
+
+## Model details
+
+- **Model:** `dermassist-v3-ensemble`, a three-member ONNX ensemble.
+  Each member takes the image plus 19 metadata features (age, sex,
+  anatomical site).
+  - ConvNeXt-V2-Tiny, 384×384, fp32
+  - EfficientNetV2-S, 384×384, fp32
+  - EVA02-Small, 336×336, dynamic INT8
+- **Classes (7):** `akiec`, `bcc`, `bkl`, `df`, `mel`, `nv`, `vasc`
+- **Inference:** shades-of-gray colour constancy, 4-view test-time
+  augmentation (identity, hflip, vflip, transpose), mean-softmax ensemble,
+  temperature scaling T = 0.5973, melanoma decision threshold 0.34 chosen
+  on the calibration split. Uncertain results abstain instead of being
+  presented as benign.
+- **Exact configuration:** [`backend/checkpoints/v3/model_v3.json`](backend/checkpoints/v3/model_v3.json).
+  `GET /health` on a deployment reports `model_version`, `model_mode`,
+  `active_members`, `expected_members`, and `degraded`. The metrics below
+  apply only when `model_mode` is `full_ensemble`. A `compact` deployment
+  (a subset of members) has no validated metrics and reports
+  `degraded: true`.
+
+## Intended use
+
+DermAssist AI is being developed toward a free, non-commercial product for
+real users, and the code is open source (Apache-2.0; weights CC BY-NC 4.0 —
+see [NOTICE](NOTICE)).
+
+**Current intended use is educational / preliminary screening information
+only.** The model is not a medical device, is not approved by the FDA, CE,
+or any other regulator, and must not be used to diagnose, triage, or
+reassure anyone about a skin lesion. Any suspicious, changing, bleeding, or
+persistent lesion must be examined in person by a dermatologist.
+
+Real-user triage claims are gated on work that has not happened yet:
+external validation on phone photos and across skin tones, prospective
+evaluation against dermatologist labels, privacy/consent/retention
+controls, and a regulatory pathway for the target market. Until those
+gates pass, deployments must keep the educational framing and the
+permanent medical disclaimer.
+
+Out of scope: definitive diagnosis, ruling out melanoma, screening
+asymptomatic populations, use on non-lesion images, and any commercial use
+of the weights.
+
+## Training data
+
+HAM10000: 10,015 dermatoscopic images of pigmented skin lesions from
+clinics in Austria and Australia, distributed under CC BY-NC 4.0
+(attribution in [NOTICE](NOTICE)). Training used a lesion-disjoint
+train/val/cal/test split (seed 2026), so no lesion appears in more than
+one split. The dataset is not redistributed in this repository.
+
+Known dataset biases: dermatoscopic (not phone) images, predominantly
+lighter skin tones, clinic-acquired framing and lighting. Performance on
+ordinary phone photos and on skin tones under-represented in HAM10000 is
+**not validated**.
+
+## Measured performance (full ensemble, backend configuration)
+
+Held-out test split, 1,975 images, EVA02 INT8 + 4-view TTA + temperature +
+0.34 melanoma threshold:
+
+| Metric | Value |
+|---|---|
+| Accuracy | 0.8359 |
+| Balanced accuracy | 0.7536 |
+| Macro F1 | 0.7624 |
+| Melanoma recall (at 0.34 threshold) | 0.8534 |
+| Malignant AUC | 0.950 |
+
+Without the melanoma threshold (plain argmax): accuracy 0.8557, macro F1
+0.7722, ECE 0.0289, with lower melanoma recall. The threshold trades
+overall accuracy for catching more melanomas.
+
+These are internal held-out numbers on dermatoscopic images from the same
+dataset distribution. They are not clinical validation, not phone-photo
+performance, and not subgroup performance. No external, prospective, or
+skin-tone-stratified evaluation has been done yet.
+
+## Limitations and risks
+
+- Phone photos differ from dermatoscopic training images in lighting,
+  distance, focus, and colour; accuracy there is unknown.
+- Skin tones under-represented in HAM10000 may see worse performance;
+  this has not been measured.
+- A benign-looking output must never delay care for a changing lesion;
+  the UI keeps a permanent disclaimer and abstains on uncertain images.
+- The plain-language summary is generated text (Groq) with a static
+  fallback; it is not reviewed by a clinician per request.
+- Rate limiting and the prediction queue are currently in-process and do
+  not span multiple serverless instances.
+- Photo persistence, consent, retention, and deletion controls are part of
+  the product-safety roadmap and must be in place before any real-user
+  launch beyond an educational beta.
+
+## License
+
+- Code: Apache License 2.0 ([LICENSE](LICENSE)).
+- Weights in `backend/checkpoints/`: CC BY-NC 4.0, non-commercial only,
+  with HAM10000 attribution ([NOTICE](NOTICE)).
+- Clinic/map data: OpenStreetMap contributors, ODbL 1.0.
+
+Commercial use of the weights requires permission from the dataset rights
+holders or retraining on commercially licensed data. The code license
+does not relax the weights restriction.

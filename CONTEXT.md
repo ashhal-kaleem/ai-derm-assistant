@@ -215,3 +215,8 @@ Every task follows a strict 4-step atomic verification cycle:
 - Live report: Lahore 2.71 s and Multan 11.98 s against the deployed API while Karachi answered in 0.23 s. The thin-bundle top-up was waiting on the live tier's whole budget before answering, so a city with one or two bundled rows was slow again.
 - `SNAPSHOT_TOPUP_SECONDS = 2.5`: when the bundle has rows but fewer than 12, the live top-up is given at most 2.5 s. The bundle's rows are returned regardless; a top-up that misses the deadline neither delays nor changes the answer. A full bundle still answers alone, and an empty bundle still falls through to the live tier with the normal budget.
 - Tests: a one-row bundle (Multan) answers in under the leash with the top-up failing, and a full bundle (Lahore) never calls the live tier.
+
+## 2026-12-25 Phase 1 — open-source licensing + deployment correctness
+- Owner decisions: real users ke liye product, open-source. Code Apache-2.0 (`LICENSE`); trained weights CC BY-NC 4.0 non-commercial with HAM10000 attribution (`NOTICE`); `MODEL_CARD.md` added (intended use, metrics, limitations, validation/regulatory gates). Commercial use of current weights is blocked by HAM10000 terms.
+- `/health` now reports `model_version`, `model_mode`, `active_members`, `expected_members`, `degraded`; compact/unavailable => `status: "degraded"`. README compact-mode warning replaced with health-based verification; metrics apply only to `model_mode: "full_ensemble"`.
+- Still gated before real-user triage claims: external phone-photo/skin-tone validation, prospective clinical evaluation, privacy consent/retention/deletion, distributed rate limiting, regulatory pathway. Production prediction smoke test (`save_to_cloud=false`) is part of this phase's verification.

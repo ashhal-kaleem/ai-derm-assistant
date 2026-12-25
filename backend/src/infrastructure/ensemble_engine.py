@@ -119,6 +119,31 @@ class V3EnsembleEngine:
     def loaded(self) -> bool:
         return bool(self.worker_url) or bool(self.sessions)
 
+    @property
+    def expected_member_names(self) -> List[str]:
+        return [m["name"] for m in self.config.get("members", [])]
+
+    @property
+    def active_member_names(self) -> List[str]:
+        return [m["name"] for m in self.active_members]
+
+    @property
+    def mode(self) -> str:
+        if self.worker_url:
+            return "worker"
+        if not self.sessions:
+            return "unavailable"
+        if len(self.active_members) == len(self.expected_member_names):
+            return "full_ensemble"
+        return "compact"
+
+    @property
+    def degraded(self) -> bool:
+        # A worker's members cannot be inspected from here; its own health
+        # endpoint is responsible for reporting them. Locally, anything
+        # short of the full validated ensemble is degraded.
+        return self.mode in ("compact", "unavailable")
+
     def _member_logits(self, name: str, image_batch: np.ndarray, meta: np.ndarray) -> np.ndarray:
         session = self.sessions[name]
         out = [

@@ -1,0 +1,56 @@
+DermAssist AI
+Copyright 2026 Ashhal Kaleem
+
+Licensing in this repository is split by artifact. Read this file together
+with LICENSE and MODEL_CARD.md; no single license covers everything here.
+
+1. Source code
+   The source code in this repository is licensed under the Apache License,
+   Version 2.0. The full text is in the LICENSE file. You may use, modify,
+   and redistribute the code, including commercially, under that license.
+
+2. Model weights (non-commercial)
+   The trained model weights in backend/checkpoints/ (the .onnx files) are
+   NOT covered by the Apache License. They were trained on the HAM10000
+   dataset and are distributed under the Creative Commons
+   Attribution-NonCommercial 4.0 International license (CC BY-NC 4.0):
+   https://creativecommons.org/licenses/by-nc/4.0/
+
+   Attribution: HAM10000 dataset, (c) by ViDIR Group, Department of
+   Dermatology, Medical University of Vienna.
+   Tschandl, P., Rosendahl, C. & Kittler, H. "The HAM10000 dataset, a large
+   collection of multi-source dermatoscopic images of common pigmented skin
+   lesions." Scientific Data 5, 180161 (2018).
+   Dataset DOI: 10.7910/DVN/DBW86T. Paper DOI: 10.1038/sdata.2018.161.
+
+   Commercial use of the weights — a paid app, a paid API, an ad-supported
+   commercial service, or bundling them into a commercial product — is not
+   permitted under CC BY-NC 4.0. A commercial deployment needs either
+   permission from the dataset rights holders or a model retrained on data
+   licensed for commercial use. The Apache-2.0 code license does not relax
+   this restriction.
+
+3. Dataset
+   HAM10000 itself is not redistributed in this repository. It remains
+   under its own terms; obtain it from the source above.
+
+4. Clinic / map data
+   Clinic results and the bundled facility snapshots under backend/data/
+   are derived from OpenStreetMap: (c) OpenStreetMap contributors,
+   available under the Open Database License (ODbL) 1.0:
+   https://opendatacommons.org/licenses/odbl/1-0/
+   Attribution is printed with every clinic result in the app.
+
+5. Third-party components
+   Pretrained backbones, libraries, and hosted services used by this
+   project (for example timm model architectures and their pretrained
+   weights, ONNX Runtime, FastAPI, React, Groq, and Supabase) remain under
+   their own licenses and terms. Verify those terms before any commercial
+   use; this NOTICE does not relicense them.
+
+6. Medical notice
+   DermAssist AI is not a medical device and is not approved by the FDA, CE,
+   or any other regulator for diagnosis or triage. Open-sourcing the code
+   does not change that. Anyone operating a deployment for real users is
+   responsible for the intended use, privacy, safety wording, validation,
+   and regulatory posture of that deployment. See MODEL_CARD.md.

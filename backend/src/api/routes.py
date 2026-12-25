@@ -131,9 +131,21 @@ def api_root():
 def health_check():
     """Liveness & Readiness probe for container orchestrators and monitoring."""
     onnx_loaded = False
+    model_version = "unknown"
+    model_mode = "unavailable"
+    active_members = []
+    expected_members = []
+    degraded = True
     try:
         service = get_inference_service()
-        onnx_loaded = service.engine is not None and service.engine.session is not None
+        engine = service.engine
+        onnx_loaded = engine is not None and engine.session is not None
+        if engine is not None:
+            model_version = engine.model_version
+            model_mode = engine.mode
+            active_members = engine.active_member_names
+            expected_members = engine.expected_member_names
+            degraded = engine.degraded
     except Exception:
         onnx_loaded = False
 
@@ -145,8 +157,13 @@ def health_check():
         supabase_ok = False
 
     return HealthResponse(
-        status="healthy" if onnx_loaded else "degraded",
+        status="healthy" if onnx_loaded and not degraded else "degraded",
         onnx_model_loaded=onnx_loaded,
+        model_version=model_version,
+        model_mode=model_mode,
+        active_members=active_members,
+        expected_members=expected_members,
+        degraded=degraded,
         groq_configured=is_real_secret(get_settings().GROQ_API_KEY),
         supabase_configured=supabase_ok,
         timestamp=datetime.now(timezone.utc).isoformat(),

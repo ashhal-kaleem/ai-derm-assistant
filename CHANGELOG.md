@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Open-source licensing, split by artifact: source code under Apache-2.0
+  (`LICENSE`), trained weights under CC BY-NC 4.0 with HAM10000 attribution
+  (`NOTICE`), and `MODEL_CARD.md` with intended use, measured metrics,
+  limitations, and the validation/regulatory gates before any real-user
+  triage claim. Product direction set by the owner: free, non-commercial
+  product for real users.
+- `/health` now reports the exact serving model configuration:
+  `model_version`, `model_mode` (`full_ensemble`/`compact`/`worker`/
+  `unavailable`), `active_members`, `expected_members`, and `degraded`.
+  A compact or unavailable model reports `status: "degraded"` instead of
+  looking healthy; full-ensemble metrics apply only to a deployment whose
+  health says `model_mode: "full_ensemble"`.
 - Root `README.md` with measured full-ensemble metrics, the compact
   single-model production warning, local setup, and deployment status.
 

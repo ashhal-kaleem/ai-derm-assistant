@@ -13,6 +13,19 @@ def test_health_check():
     assert "status" in data
     assert "onnx_model_loaded" in data
     assert "groq_configured" in data
+    # The deployment must identify the exact model configuration it serves:
+    # validated metrics apply only to the full ensemble, so a compact or
+    # unavailable model has to be visible in /health, not inferred.
+    assert isinstance(data["model_version"], str) and data["model_version"]
+    assert data["model_mode"] in {"full_ensemble", "compact", "worker", "unavailable"}
+    assert set(data["active_members"]) <= set(data["expected_members"])
+    if data["model_mode"] == "full_ensemble":
+        assert data["active_members"] == data["expected_members"]
+        assert data["degraded"] is False
+        assert data["status"] == "healthy"
+    elif data["model_mode"] in {"compact", "unavailable"}:
+        assert data["degraded"] is True
+        assert data["status"] == "degraded"
 
 
 def test_predict_endpoint_valid_image():

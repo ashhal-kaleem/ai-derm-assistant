@@ -55,6 +55,14 @@ class ClinicalSummaryResponse(BaseModel):
 class HealthResponse(BaseModel):
     status: str
     onnx_model_loaded: bool
+    # Exact model configuration serving this deployment. The validated
+    # metrics apply only when model_mode is "full_ensemble"; a compact
+    # deployment must be visible here rather than inferred from config.
+    model_version: str = "unknown"
+    model_mode: str = "unavailable"  # full_ensemble | compact | worker | unavailable
+    active_members: List[str] = Field(default_factory=list)
+    expected_members: List[str] = Field(default_factory=list)
+    degraded: bool = True
     groq_configured: bool
     supabase_configured: bool
     timestamp: str

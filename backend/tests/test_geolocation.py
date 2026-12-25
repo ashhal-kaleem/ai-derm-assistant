@@ -356,7 +356,12 @@ def test_the_page_says_which_stage_it_is_at():
 
     jsx = (Path(__file__).resolve().parents[2] / "frontend" / "src" / "views" / "Clinics.jsx").read_text()
     assert "Checking the live map data…" in jsx
-    assert "falling back to saved map data" in jsx
+    # Parallel tiers (2026-12-25): both live sources run together and the
+    # first answer renders progressively, so the slow-stage line says the
+    # check is still running instead of claiming a saved-data fallback
+    # that only happens when both tiers return nothing.
+    assert "still checking both map sources" in jsx
+    assert "still checking for dermatologists" in jsx
 
 
 def test_a_pakistan_point_answers_from_the_pakistan_snapshot(monkeypatch):

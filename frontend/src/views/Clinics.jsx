@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { clinics as fetchClinics, geocode } from "../api.js";
+import { clinics as fetchClinics, geocode, reverseGeocode } from "../api.js";
 import { reveal } from "../motion.js";
 
 // The list splits at 10 km so "near me" keeps meaning near me, while the search
@@ -51,9 +51,35 @@ function locationReason(error) {
 // The old frontend never left the visitor with a dead end: when the browser
 // could not supply a device fix, it used an approximate IP location and said
 // so. Keep that fallback, but never disguise it as an exact position.
-async function getIpLocation() {
+//
+// One IP lookup serves the whole visit: the device-versus-IP cross-check must
+// not cost a request on every tap.
+const IP_CACHE_MS = 10 * 60 * 1000;
+let ipCache = null; // { at, value }
+
+// A device fix and an IP fix this far apart are not the same place. Searching
+// one of them silently is what showed a Nashik visitor clinics in Nagpur.
+const CROSS_CHECK_KM = 100;
+
+function distanceKm(lat1, lon1, lat2, lon2) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 6371 * 2 * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+
+async function getIpLocation(signal) {
+  if (ipCache && Date.now() - ipCache.at < IP_CACHE_MS) return ipCache.value;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 6000);
+  const onAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  }
   try {
     const response = await fetch("https://ipwho.is/", {
       cache: "no-store",
@@ -63,10 +89,42 @@ async function getIpLocation() {
     if (!data.success || typeof data.latitude !== "number" || typeof data.longitude !== "number") {
       throw new Error("IP location lookup failed");
     }
-    return { lat: data.latitude, lon: data.longitude, city: data.city || "" };
+    const value = { lat: data.latitude, lon: data.longitude, city: data.city || "" };
+    ipCache = { at: Date.now(), value };
+    return value;
   } finally {
     clearTimeout(timer);
+    if (signal) signal.removeEventListener("abort", onAbort);
   }
+}
+
+// The city a search is centred on, named by the backend's geocoder. A blank
+// answer costs the label only, never the search.
+async function cityName(lat, lon, signal) {
+  try {
+    const found = await reverseGeocode(lat, lon, signal);
+    return (found && found.city) || "";
+  } catch {
+    return "";
+  }
+}
+
+// What the page says about the centre it used. The city comes first, because a
+// wrong city is the failure that matters and it has to be visible at a glance.
+function deviceNote(accuracy, city) {
+  const where = city ? "Showing clinics near " + city + ". " : "Using your location. ";
+  if (typeof accuracy === "number" && accuracy > 2000) {
+    return (
+      where +
+      "Your browser's location is approximate (±" +
+      Math.round(accuracy / 100) / 10 +
+      " km), so distances may be off — type your area above for an exact centre. "
+    );
+  }
+  if (typeof accuracy === "number") {
+    return where + "(Accurate to about ±" + Math.max(5, Math.round(accuracy)) + " m.) ";
+  }
+  return where;
 }
 
 function getPosition(options) {
@@ -82,19 +140,28 @@ export default function Clinics() {
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null); // { body, rows, origin }
+  // Set only when the device fix and the IP fix name different cities: nothing
+  // is searched until the visitor picks one.
+  const [choice, setChoice] = useState(null); // { device, ip, accuracy }
 
   const listRef = useRef(null);
   const placeInputRef = useRef(null);
   // Each search supersedes the previous one: its request is aborted and its
   // late answer, if one still arrives, is ignored by sequence number.
   const searchSeq = useRef(0);
-  const locatingRef = useRef(false);
+  // A new tap supersedes the chain that is still running: its generation number
+  // no longer matches, so its late answers are dropped and its IP request is
+  // aborted. The browser's own geolocation call cannot be aborted, only ignored.
+  const locateGen = useRef(0);
+  const ipAbortRef = useRef(null);
   const abortRef = useRef(null);
 
   useEffect(
     () => () => {
       searchSeq.current += 1;
+      locateGen.current += 1;
       if (abortRef.current) abortRef.current.abort();
+      if (ipAbortRef.current) ipAbortRef.current.abort();
     },
     []
   );
@@ -206,6 +273,10 @@ export default function Clinics() {
     }
     const seq = ++searchSeq.current;
     if (abortRef.current) abortRef.current.abort();
+    // A typed place supersedes a location chain that is still running.
+    locateGen.current += 1;
+    if (ipAbortRef.current) ipAbortRef.current.abort();
+    setChoice(null);
     const controller = new AbortController();
     abortRef.current = controller;
 
@@ -222,31 +293,49 @@ export default function Clinics() {
     }
   }
 
+  // A tap always starts a fresh chain; the previous one is cancelled instead of
+  // being waited out, so the button is never dead and a retry takes effect at
+  // once.
   async function onUseLocation() {
-    if (locatingRef.current) return;
-    locatingRef.current = true;
-    try {
-      await locateAndSearch();
-    } finally {
-      locatingRef.current = false;
-    }
+    const gen = ++locateGen.current;
+    if (abortRef.current) abortRef.current.abort();
+    if (ipAbortRef.current) ipAbortRef.current.abort();
+    const ipController = new AbortController();
+    ipAbortRef.current = ipController;
+    setChoice(null);
+    await locateAndSearch(gen, ipController.signal);
   }
 
-  async function locateAndSearch() {
+  // The visitor picked which of the two candidate centres to search from.
+  async function useChoice(picked) {
+    setChoice(null);
+    locateGen.current += 1;
+    if (ipAbortRef.current) ipAbortRef.current.abort();
+    await search(
+      picked.lat,
+      picked.lon,
+      "Showing clinics near " + (picked.city || "the chosen location") + ". "
+    );
+  }
+
+  async function locateAndSearch(gen, ipSignal) {
     setStatus({ text: "Finding your location…", kind: "busy" });
     setLoading(true);
     setBusy(true);
 
+    // The IP lookup runs alongside the device fix, so the cross-check costs no
+    // extra wait. A failure here is silent: a device fix alone is still usable.
+    const ipPromise = getIpLocation(ipSignal).catch(() => null);
+
     let best = null;
     let lastError = null;
     if (navigator.geolocation) {
-      // Exact sequence from the old frontend that worked: a fast network fix
-      // first (a recent cached fix is accepted), and only if that fails, one
-      // high-accuracy GPS/Wi-Fi attempt. Forcing a fresh fix and then a
-      // refinement round made the page slower and more failure-prone.
+      // A precise, fresh fix is asked for first. The old order took a coarse
+      // network fix, and a laptop's network fix can name a different city; only
+      // when that precise fix fails is a coarse one asked for.
       const attempts = [
-        { enableHighAccuracy: false, timeout: 15000, maximumAge: 10 * 60 * 1000 },
-        { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 },
+        { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 },
+        { enableHighAccuracy: false, timeout: 8000, maximumAge: 5 * 60 * 1000 },
       ];
       for (const options of attempts) {
         try {
@@ -257,21 +346,44 @@ export default function Clinics() {
           lastError = error;
           if (error && error.code === 1) break;
         }
+        if (gen !== locateGen.current) return;
       }
     }
+    if (gen !== locateGen.current) return;
+
     if (best) {
       const { latitude, longitude, accuracy } = best.coords;
-      const note =
-        typeof accuracy === "number" && accuracy > 2000
-          ? "Your browser's location is approximate (±" +
-            Math.round(accuracy / 100) / 10 +
-            " km), so distances may be off — type your area above for an exact centre. "
-          : typeof accuracy === "number"
-            ? "Using your location (accurate to about ±" +
-              Math.max(5, Math.round(accuracy)) +
-              " m). "
-            : "Using your shared location. ";
-      await search(latitude, longitude, note);
+      const ipLocation = await ipPromise;
+      if (gen !== locateGen.current) return;
+
+      // Two positions this far apart are not one city, and guessing between them
+      // is exactly what showed the wrong one. Ask instead.
+      if (
+        ipLocation &&
+        distanceKm(latitude, longitude, ipLocation.lat, ipLocation.lon) > CROSS_CHECK_KM
+      ) {
+        const [deviceCity, ipCity] = await Promise.all([
+          cityName(latitude, longitude, ipSignal),
+          cityName(ipLocation.lat, ipLocation.lon, ipSignal),
+        ]);
+        if (gen !== locateGen.current) return;
+        setChoice({
+          device: { lat: latitude, lon: longitude, city: deviceCity },
+          ip: { lat: ipLocation.lat, lon: ipLocation.lon, city: ipCity || ipLocation.city || "" },
+          accuracy,
+        });
+        setLoading(false);
+        setBusy(false);
+        setStatus({
+          text: "Your device and your internet connection point to different cities. Pick the one to search from.",
+          kind: "",
+        });
+        return;
+      }
+
+      const city = await cityName(latitude, longitude, ipSignal);
+      if (gen !== locateGen.current) return;
+      await search(latitude, longitude, deviceNote(accuracy, city));
       return;
     }
 
@@ -279,19 +391,25 @@ export default function Clinics() {
     // It is labelled approximate because clinics and Directions will start
     // from that city-level centre, not from the visitor's exact position.
     try {
-      const ipLocation = await getIpLocation();
+      const ipLocation = await ipPromise;
+      if (!ipLocation) throw new Error("IP location lookup failed");
+      if (gen !== locateGen.current) return;
+      const city =
+        (await cityName(ipLocation.lat, ipLocation.lon, ipSignal)) || ipLocation.city || "";
+      if (gen !== locateGen.current) return;
       const note =
-        "Exact location unavailable (" +
+        "Showing clinics near " +
+        (city || "your internet location") +
+        ". Exact location unavailable (" +
         locationReason(lastError) +
-        "), so this uses your approximate IP location" +
-        (ipLocation.city ? " near " + ipLocation.city : "") +
-        ". Allow location or type your area for exact nearby clinics and directions. ";
+        "), so this uses your approximate IP location. Allow location or type your area for exact nearby clinics and directions. ";
       await search(ipLocation.lat, ipLocation.lon, note);
       return;
     } catch {
       // Fall through to the exact browser error below.
     }
 
+    if (gen !== locateGen.current) return;
     setLoading(false);
     setBusy(false);
     const code = lastError && lastError.code;
@@ -327,7 +445,7 @@ export default function Clinics() {
           className="btn"
           type="button"
           style={{ marginBottom: 12 }}
-          disabled={busy}
+          aria-busy={busy}
           onClick={onUseLocation}
         >
           Use my location
@@ -342,10 +460,24 @@ export default function Clinics() {
             value={place}
             onChange={(event) => setPlace(event.target.value)}
           />
-          <button className="btn btn-quiet" type="submit" disabled={busy}>
+          <button className="btn btn-quiet" type="submit" aria-busy={busy}>
             Search
           </button>
         </form>
+        {choice && (
+          <div className="clin-choice" role="group" aria-label="Choose the place to search from">
+            <p>
+              Your device says {choice.device.city || "one place"}, your internet connection says{" "}
+              {choice.ip.city || "another"}. Which one should I use?
+            </p>
+            <button className="btn btn-quiet" type="button" onClick={() => useChoice(choice.device)}>
+              Device location{choice.device.city ? " (" + choice.device.city + ")" : ""}
+            </button>
+            <button className="btn btn-quiet" type="button" onClick={() => useChoice(choice.ip)}>
+              Internet location{choice.ip.city ? " (" + choice.ip.city + ")" : ""}
+            </button>
+          </div>
+        )}
         <p
           className={`status${status.kind ? " " + status.kind : ""}${status.text ? "" : " hidden"}`}
           role="status"

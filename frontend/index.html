@@ -14,12 +14,15 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="DermAssist">
 <style>
-/* Boot splash: inline so it paints before the JS bundle arrives.
+/* Boot splash, installed app only (html.boot-app, set in the head
+   script for standalone display mode): on the plain web it never
+   shows. Inline so it paints before the JS bundle arrives.
    Matches the PWA icon (deep green-ink) so Android's generated splash,
    this shell, and the app feel like one opening. Removed by main.jsx
    after first paint; if the bundle never loads it says so instead of
    spinning forever. */
-#boot{position:fixed;inset:0;z-index:200;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:radial-gradient(120% 90% at 50% 42%,#1b2b24 0%,#0d1411 62%);color:#f4f2ec;font-family:Georgia,'Times New Roman',serif;text-align:center;padding:24px;transition:opacity .45s ease}
+#boot{position:fixed;inset:0;z-index:200;display:none;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:radial-gradient(120% 90% at 50% 42%,#1b2b24 0%,#0d1411 62%);color:#f4f2ec;font-family:Georgia,'Times New Roman',serif;text-align:center;padding:24px;transition:opacity .45s ease}
+html.boot-app #boot{display:flex}
 #boot.boot-done{opacity:0;pointer-events:none}
 #boot .boot-icon{position:relative;width:112px;height:112px}
 #boot .boot-icon img{width:112px;height:112px;border-radius:26px;display:block}
@@ -34,7 +37,7 @@
 #boot.boot-slow-on .boot-slow{display:block}
 @media (prefers-reduced-motion:reduce){#boot .boot-scan,#boot .boot-bar i{animation:none}#boot .boot-scan{top:55px}}
 </style>
-<script>document.documentElement.classList.add('js')</script>
+<script>document.documentElement.classList.add('js');if(window.matchMedia('(display-mode: standalone)').matches||window.navigator.standalone){document.documentElement.classList.add('boot-app')}</script>
 </head>
 <body>
 <div id="boot" role="status" aria-label="DermAssist is loading">
@@ -45,7 +48,7 @@
 <p class="boot-slow">Still loading — this needs an internet connection. Check your connection and reopen the app.</p>
 </div>
 <div id="root"></div>
-<script>setTimeout(function(){var b=document.getElementById('boot');if(b)b.classList.add('boot-slow-on')},12000)</script>
+<script>if(document.documentElement.classList.contains('boot-app')){setTimeout(function(){var b=document.getElementById('boot');if(b)b.classList.add('boot-slow-on')},12000)}</script>
 <script type="module" src="/src/main.jsx"></script>
 </body>
 </html>

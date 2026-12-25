@@ -169,28 +169,40 @@
 
 /* Live device camera. This restores the old frontend's getUserMedia flow
    inside the current design; capture="environment" alone opens a gallery
-   picker on desktop browsers. */
-.camera-modal{position:fixed;inset:0;z-index:100;background:rgba(10,10,10,.94);color:var(--paper);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px}
-.camera-close{position:absolute;top:18px;right:22px;width:44px;height:44px;border:1.5px solid rgba(242,237,227,.55);border-radius:50%;background:transparent;color:var(--paper);font-size:30px;line-height:1;cursor:pointer}
-.camera-frame{position:relative;width:min(920px,100%);aspect-ratio:4/3;max-height:72vh;background:#000;overflow:hidden;border:1.5px solid rgba(242,237,227,.35)}
+   picker on desktop browsers.
+   Fixed-portion layout (owner request 2026-12-25): the modal is exactly
+   one viewport tall (100dvh, so mobile browser chrome does not push it),
+   never scrolls, and the frame is sized from BOTH width and the height
+   left after reserving room for controls + hint, so the shutter is
+   always on screen on laptop and phone alike. The old width:920px +
+   max-height:72vh pairing let frame+controls exceed short laptop
+   viewports and squashed the frame ratio. */
+.camera-modal{position:fixed;inset:0;z-index:100;height:100vh;height:100dvh;overflow:hidden;box-sizing:border-box;background:rgba(10,10,10,.94);color:var(--paper);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:20px 24px;--camera-reserve:196px}
+.camera-close{position:absolute;top:max(14px,env(safe-area-inset-top));right:18px;z-index:2;width:44px;height:44px;border:1.5px solid rgba(242,237,227,.55);border-radius:50%;background:rgba(10,10,10,.55);color:var(--paper);font-size:30px;line-height:1;cursor:pointer}
+.camera-frame{position:relative;flex:none;width:min(880px,100%,calc((100dvh - var(--camera-reserve)) * 4 / 3));aspect-ratio:4/3;background:#000;overflow:hidden;border:1.5px solid rgba(242,237,227,.35);border-radius:14px}
 .camera-video{width:100%;height:100%;object-fit:cover;display:block}
 .camera-video.mirrored{transform:scaleX(-1)}
 .camera-message{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:28px;font-size:19px;line-height:1.45;background:rgba(0,0,0,.45)}
 .camera-error{flex-direction:column;gap:22px}
 .camera-error-actions{display:flex;gap:14px;flex-wrap:wrap;justify-content:center}
 .camera-error-actions .btn.light{color:var(--paper);border-color:var(--paper)}
-.camera-controls{margin-top:24px;display:flex;align-items:center;gap:34px}
+.camera-controls{flex:none;display:flex;align-items:center;gap:34px}
 .camera-switch{min-width:76px;padding:11px 14px;border:1.5px solid rgba(242,237,227,.55);background:transparent;color:var(--paper);font:inherit;font-size:16px;cursor:pointer}
 .camera-control-spacer{width:76px}
 .camera-shutter{width:68px;height:68px;border-radius:50%;border:4px solid var(--paper);background:#fff;box-shadow:0 0 0 2px #0a0a0a;cursor:pointer}
 .camera-shutter:disabled{opacity:.45;cursor:not-allowed}
-.camera-hint{margin-top:16px;font-size:15px;color:rgba(242,237,227,.72);text-align:center}
-@media(max-width:700px){
-  .camera-modal{padding:16px}
-  .camera-frame{aspect-ratio:3/4;max-height:68vh}
+.camera-hint{flex:none;margin:0;font-size:15px;color:rgba(242,237,227,.72);text-align:center}
+@media(max-width:700px) and (orientation:portrait){
+  .camera-modal{padding:16px;gap:14px;--camera-reserve:184px}
+  .camera-frame{width:min(100%,calc((100dvh - var(--camera-reserve)) * 3 / 4));aspect-ratio:3/4}
   .camera-controls{gap:22px}
   .camera-switch,.camera-control-spacer{width:68px;min-width:68px}
   .camera-error-actions{flex-direction:column;width:100%}
+}
+@media(max-height:560px){
+  .camera-modal{gap:10px;padding:12px 16px;--camera-reserve:132px}
+  .camera-hint{display:none}
+  .camera-shutter{width:56px;height:56px}
 }
 .clinic-section{font-family:var(--font-display);font-size:30px;font-weight:400;margin:22px 0 4px}
 .clinic-section-note{font-size:15px;color:var(--muted);margin-bottom:6px}

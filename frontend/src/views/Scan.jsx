@@ -165,7 +165,14 @@ export default function Scan({ navigate }) {
       if (event.key === "Escape") closeCamera();
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    // The camera is a fixed full-viewport portion: lock page scroll
+    // behind it so the frame and shutter never move.
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.body.style.overflow = previousOverflow;
+    };
     // closeCamera only touches refs and state setters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cameraOpen]);
@@ -184,16 +191,30 @@ export default function Scan({ navigate }) {
     const video = videoRef.current;
     if (!video || !video.videoWidth || !video.videoHeight) return;
 
+    // Crop to the visible frame ratio (object-fit: cover preview), so
+    // the captured photo is exactly the portion the visitor framed,
+    // not the wider/taller native sensor area outside the preview.
+    const frame = video.parentElement;
+    const targetRatio =
+      frame && frame.clientHeight ? frame.clientWidth / frame.clientHeight : 4 / 3;
+    const sourceRatio = video.videoWidth / video.videoHeight;
+    let cropWidth = video.videoWidth;
+    let cropHeight = video.videoHeight;
+    if (sourceRatio > targetRatio) cropWidth = Math.round(video.videoHeight * targetRatio);
+    else cropHeight = Math.round(video.videoWidth / targetRatio);
+    const cropX = Math.round((video.videoWidth - cropWidth) / 2);
+    const cropY = Math.round((video.videoHeight - cropHeight) / 2);
+
     const canvas = document.createElement("canvas");
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
+    canvas.width = cropWidth;
+    canvas.height = cropHeight;
     const context = canvas.getContext("2d");
     if (!context) return;
     if (facingMode === "user") {
       context.translate(canvas.width, 0);
       context.scale(-1, 1);
     }
-    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    context.drawImage(video, cropX, cropY, cropWidth, cropHeight, 0, 0, canvas.width, canvas.height);
     canvas.toBlob(
       (blob) => {
         if (!blob) {

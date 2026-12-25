@@ -64,6 +64,22 @@ _QUOTA_STATUS_CODES = (429,)
 _KEY_STATUS_CODES = (400, 401, 403)
 
 
+def _bounding_box(lat: float, lon: float, radius_km: float) -> Dict[str, Dict[str, float]]:
+    """The latitude/longitude box that contains the radius circle."""
+    d_lat = radius_km / 111.32
+    d_lon = radius_km / (111.32 * max(0.01, math.cos(math.radians(lat))))
+    return {
+        "low": {
+            "latitude": max(-90.0, lat - d_lat),
+            "longitude": max(-180.0, lon - d_lon),
+        },
+        "high": {
+            "latitude": min(90.0, lat + d_lat),
+            "longitude": min(180.0, lon + d_lon),
+        },
+    }
+
+
 def distance_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     """Great-circle distance in km, rounded to 10 m."""
     radius = 6371.0
@@ -129,12 +145,11 @@ class PlacesService:
         payload = {
             "textQuery": TEXT_QUERY,
             "maxResultCount": MAX_RESULTS,
-            "locationRestriction": {
-                "circle": {
-                    "center": {"latitude": float(lat), "longitude": float(lon)},
-                    "radius": float(round(radius * 1000, 1)),
-                }
-            },
+            # Text Search takes a rectangle here, not a circle: a circle is only
+            # accepted on locationBias, and a circle under locationRestriction is
+            # rejected with INVALID_ARGUMENT ("Unknown name circle"). The box is
+            # the circle's bounding rectangle; _to_clinics drops the corners.
+            "locationRestriction": {"rectangle": _bounding_box(lat, lon, radius)},
         }
         body = self._post(payload)
         self._usage.record_call(calls)

@@ -140,7 +140,7 @@ def test_search_maps_places_and_puts_dermatology_first(captured):
     assert result.radius_km == 25.0
 
 
-def test_request_carries_the_pro_field_mask_and_a_circle(captured):
+def test_request_carries_the_pro_field_mask_and_a_restricting_box(captured):
     PlacesService(api_key="test-key", usage=PlacesUsage(client=_Client())).search(
         19.9975, 73.7898, 10
     )
@@ -152,9 +152,14 @@ def test_request_carries_the_pro_field_mask_and_a_circle(captured):
         assert enterprise_field not in mask
     payload = captured["payload"]
     assert payload["maxResultCount"] == MAX_RESULTS
-    circle = payload["locationRestriction"]["circle"]
-    assert circle["center"] == {"latitude": 19.9975, "longitude": 73.7898}
-    assert circle["radius"] == 10000.0
+    # Text Search only accepts a rectangle under locationRestriction; a circle
+    # there is an INVALID_ARGUMENT (found against the live API on 2026-12-25).
+    box = payload["locationRestriction"]["rectangle"]
+    assert set(box) == {"low", "high"}
+    assert box["low"]["latitude"] < 19.9975 < box["high"]["latitude"]
+    assert box["low"]["longitude"] < 73.7898 < box["high"]["longitude"]
+    # 10 km is about 0.09 degrees of latitude either way.
+    assert box["high"]["latitude"] - box["low"]["latitude"] == pytest.approx(0.18, abs=0.01)
 
 
 def test_empty_places_is_an_empty_list(captured):

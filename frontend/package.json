@@ -7,8 +7,7 @@
   "scripts": {
     "predev": "node scripts/generate-icons.mjs",
     "dev": "vite",
-    "prebuild": "node scripts/generate-icons.mjs",
-    "build": "vite build",
+    "build": "node scripts/generate-icons.mjs && vite build",
     "preview": "vite preview",
     "lint": "oxlint src vite.config.js"
   },

@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "destination": "/index.html",
-      "source": "/((?!assets/|favicon\\.svg).*)"
+      "source": "/((?!assets/|icons/|favicon\\.svg|manifest\\.webmanifest).*)"
     }
   ],
   "headers": [

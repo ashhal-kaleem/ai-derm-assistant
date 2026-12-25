@@ -1,30 +1,41 @@
-import { useEffect, useRef } from "react";
-import { createTechText } from "../effects/tech-text.js";
+import TechText from "../components/TechText.jsx";
 import homeArm from "../../assets/home-arm.jpg";
 
-// The heading is drawn on a canvas: dashed outline, a lens that fills the glyphs
-// under the pointer, specks and a measurement frame. The real words stay in the
-// h1 for screen readers and copy-paste; the canvas is decoration.
-const HERO_LINES = ["A second look", "at your skin."];
+// The heading is drawn on a canvas by React Bits' TechText (components/TechText.jsx):
+// solid serif type that turns each letter into its dashed outline under the
+// pointer, with a measurement frame and size label. The real words stay in a
+// visually-hidden span inside the h1, so the heading is still selectable text and
+// reads as one sentence to a screen reader; the canvases are decoration and are
+// hidden from the accessibility tree.
 const NARROW = "(max-width: 700px)";
 
-export default function Home() {
-  const techRef = useRef(null);
+const LINES = ["A second look", "at your skin."];
 
-  useEffect(() => {
-    const narrow = window.matchMedia(NARROW).matches;
-    // Without the destroy, every visit to the home page would leave a frame
-    // loop running.
-    return createTechText(techRef.current, {
-      text: HERO_LINES,
-      fontSize: narrow ? 54 : 80,
-      strokeWidth: 2.2,
-      reach: 170,
-      specks: 14,
-      labels: !narrow,
-      draggable: !narrow,
-    });
-  }, []);
+export default function Home() {
+  const narrow = window.matchMedia(NARROW).matches;
+
+  // TechText draws one line at a time, so the heading is two instances. Each
+  // line gets its own container height in pages.css (.tech-line-1/.tech-line-2):
+  // TechText fits the line to 66% of its container's height, so the two heights
+  // are set to give both lines the same letter size.
+  const props = {
+    fontWeight: 400,
+    fontSize: narrow ? 54 : 94,
+    letterSpacing: -0.02,
+    align: "left",
+    reveal: "letter",
+    intro: "none",
+    clickKick: false,
+    guides: false,
+    sweep: false,
+    draggable: !narrow,
+    labels: !narrow,
+    specks: 14,
+    reach: 170,
+    strokeWidth: 2.2,
+    color: "currentColor",
+    accentColor: "#a33a2f",
+  };
 
   return (
     <>
@@ -32,7 +43,15 @@ export default function Home() {
         <div>
           <h1 className="home-title">
             <span className="visually-hidden">A second look at your skin.</span>
-            <span className="tech-text" ref={techRef} aria-hidden="true"></span>
+            {LINES.map((line, index) => (
+              <span
+                key={line}
+                className={`tech-line tech-line-${index + 1}`}
+                aria-hidden="true"
+              >
+                <TechText text={line} {...props} />
+              </span>
+            ))}
           </h1>
           <p>
             Photograph a spot. Our model returns a risk level, a heatmap of what it looked at, and

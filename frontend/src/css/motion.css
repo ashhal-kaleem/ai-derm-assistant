@@ -210,7 +210,8 @@
 
 /* 7. Micro-interactions. */
 .btn {
-  transition: background-color 160ms ease, color 160ms ease, transform 160ms ease;
+  transition: background-color 160ms ease, color 160ms ease, transform 160ms ease,
+    translate 240ms cubic-bezier(0.2, 0.7, 0.3, 1);
 }
 
 .btn:hover:not(:disabled) {
@@ -493,6 +494,54 @@ nav a.active {
   z-index: 1;
 }
 
+/* 14. Split Text. Section headings rise word by word the first time they come
+ * into view. Each word is the real text in its own inline-block box, so the
+ * heading still breaks lines where it did and nothing below it moves: only
+ * opacity and transform change. The hidden state applies only to a heading that
+ * armed itself (script running, motion allowed), so words can never be left
+ * invisible on the page. */
+.split-line {
+  display: block;
+}
+
+.split-word {
+  display: inline-block;
+}
+
+.js [data-split]:not(.in) .split-word {
+  opacity: 0;
+  transform: translateY(0.32em);
+}
+
+.js [data-split].in .split-word {
+  animation: split-rise 520ms cubic-bezier(0.2, 0.7, 0.3, 1) both;
+  animation-delay: calc(var(--i, 0) * 45ms);
+}
+
+@keyframes split-rise {
+  from {
+    opacity: 0;
+    transform: translateY(0.32em);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 15. Magnet. Only the hero's primary action follows the pointer, and only
+ * through `translate`, so the hover lift and press scale above keep working.
+ * motion.js attaches it on fine pointers only; with reduced motion nothing is
+ * attached and the button stays where it is. */
+.home-cta .btn {
+  translate: 0 0;
+}
+
+/* While the button follows the pointer it must not also ease toward it. */
+.home-cta .btn.magnet-live {
+  transition-property: background-color, color, transform;
+}
+
 /* Anyone who asked their device for less motion gets none of this. */
 @media (prefers-reduced-motion: reduce) {
   .view-enter,
@@ -514,8 +563,20 @@ nav a.active {
   .camera-video,
   .status:not(.hidden),
   .ai-summary,
-  .ai-summary-pending {
+  .ai-summary-pending,
+  .js [data-split].in .split-word {
     animation: none !important;
+  }
+
+  /* Split Text never arms itself under reduced motion; this is the second
+   * lock, in case a heading was armed before the preference changed. */
+  .split-word {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .home-cta .btn {
+    translate: none !important;
   }
 
   /* A light that follows the pointer is motion too, so it is not drawn; the
@@ -545,6 +606,10 @@ nav a.active {
   .camera-close,
   .camera-switch,
   #drop-placeholder {
+    transition: none !important;
+  }
+
+  .home-cta .btn {
     transition: none !important;
   }
 

@@ -41,6 +41,19 @@ export function spotlight(root) {
   return () => root.removeEventListener("pointermove", onMove);
 }
 
+// Dot grid: the same idea for the scan target. The dots are the empty state's
+// texture; the pointer brightens the ones around it.
+export function dotGrid(el) {
+  if (!el || REDUCED || !FINE_POINTER) return () => {};
+  const onMove = (event) => {
+    const box = el.getBoundingClientRect();
+    el.style.setProperty("--gx", event.clientX - box.left + "px");
+    el.style.setProperty("--gy", event.clientY - box.top + "px");
+  };
+  el.addEventListener("pointermove", onMove);
+  return () => el.removeEventListener("pointermove", onMove);
+}
+
 // The analyse wait. There is no real progress to report, so the bar eases
 // toward 92% and waits there until the request finishes or fails.
 export function startProgress(bar) {

@@ -55,30 +55,27 @@ def test_rate_limiter_prunes_expired_keys():
 
 
 def test_clinics_endpoint_is_rate_limited():
-    """The clinic search can reach a public Overpass API on our behalf.
+    """The clinic search spends a metered Google call on our behalf.
 
-    Covered coordinates are answered from the bundled snapshot, but a request
-    outside that coverage still goes out live, so an unthrottled client could
-    exhaust the quota or get the server's IP banned.
+    Every request is a billable Text Search call against a monthly cap, so an
+    unthrottled client could burn the allowance for everyone.
     """
     from fastapi.testclient import TestClient
-    from src.api.dependencies import get_geolocation_service
+    from src.api.dependencies import get_places_service
     from src.api.main import app
     import src.core.rate_limit as rl
 
-    from src.services.geolocation_service import ClinicSearchResult
+    from src.services.places_service import PlacesResult
 
-    class _StubGeo:
-        def search(self, lat: float, lon: float, radius_km: float):
-            return ClinicSearchResult(
-                clinics=[], source="overpass", attribution="test"
-            )
+    class _StubPlaces:
+        def search(self, lat: float, lon: float, radius_km: float = 25.0):
+            return PlacesResult(clinics=[], radius_km=radius_km)
 
     settings = get_settings()
     original = settings.RATE_LIMIT_PER_MINUTE
     # Standard limit is 3x the base, so a base of 1 allows three calls a minute.
     settings.RATE_LIMIT_PER_MINUTE = 1
-    app.dependency_overrides[get_geolocation_service] = lambda: _StubGeo()
+    app.dependency_overrides[get_places_service] = lambda: _StubPlaces()
     rl.rate_limiter.reset()
     try:
         client = TestClient(app)
@@ -87,5 +84,5 @@ def test_clinics_endpoint_is_rate_limited():
         assert codes[3] == 429, codes
     finally:
         settings.RATE_LIMIT_PER_MINUTE = original
-        app.dependency_overrides.pop(get_geolocation_service, None)
+        app.dependency_overrides.pop(get_places_service, None)
         rl.rate_limiter.reset()

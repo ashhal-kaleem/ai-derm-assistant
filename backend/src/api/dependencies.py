@@ -6,7 +6,8 @@ from src.core.security import verify_admin_key
 from src.infrastructure.ensemble_engine import V3EnsembleEngine
 from src.infrastructure.supabase_client import SupabaseCloudClient
 from src.services.feedback_service import FeedbackService
-from src.services.geolocation_service import GeolocationService
+from src.services.places_service import PlacesService
+from src.services.places_usage import PlacesUsage
 from src.services.groq_service import GroqService
 from src.services.history_service import HistoryService
 from src.services.inference_service import InferenceService
@@ -146,5 +147,10 @@ def get_report_service() -> ReportService:
 
 
 @lru_cache()
-def get_geolocation_service() -> GeolocationService:
-    return GeolocationService()
+def get_places_service() -> PlacesService:
+    """Google Places (New) client, with the monthly counter attached."""
+    settings = get_settings()
+    return PlacesService(
+        api_key=settings.GOOGLE_MAPS_API_KEY,
+        usage=PlacesUsage(client=get_supabase_client(), cap=settings.PLACES_MONTHLY_CAP),
+    )

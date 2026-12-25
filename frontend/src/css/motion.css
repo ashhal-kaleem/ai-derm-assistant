@@ -366,45 +366,6 @@ nav a.active {
   transform: scale(0.94);
 }
 
-/* 10. Clinic map pins pop in one after another. Keyframes carry the
- * centring translate the pin layout depends on. */
-.js .map-pins .pin {
-  animation: pin-pop 340ms cubic-bezier(0.2, 0.9, 0.3, 1.4) both;
-}
-
-.js .map-pins .pin:nth-child(2) { animation-delay: 50ms; }
-.js .map-pins .pin:nth-child(3) { animation-delay: 100ms; }
-.js .map-pins .pin:nth-child(4) { animation-delay: 150ms; }
-.js .map-pins .pin:nth-child(5) { animation-delay: 200ms; }
-.js .map-pins .pin:nth-child(6) { animation-delay: 250ms; }
-.js .map-pins .pin:nth-child(7) { animation-delay: 300ms; }
-.js .map-pins .pin:nth-child(8) { animation-delay: 350ms; }
-.js .map-pins .pin:nth-child(9) { animation-delay: 400ms; }
-.js .map-pins .pin:nth-child(10) { animation-delay: 450ms; }
-.js .map-pins .pin:nth-child(n + 11) { animation-delay: 500ms; }
-
-@keyframes pin-pop {
-  from {
-    opacity: 0;
-    transform: translate(-50%, -50%) scale(0.3);
-  }
-  to {
-    opacity: 1;
-    transform: translate(-50%, -50%) scale(1);
-  }
-}
-
-/* The visitor's own dot breathes gently so it is findable among clinics. */
-.js .map-pins .pin-you {
-  animation: pin-pop 340ms cubic-bezier(0.2, 0.9, 0.3, 1.4) both,
-    you-pulse 2.2s ease-in-out 600ms infinite;
-}
-
-@keyframes you-pulse {
-  0%, 100% { box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25), 0 0 0 0 rgba(29, 78, 216, 0.45); }
-  50% { box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25), 0 0 0 9px rgba(29, 78, 216, 0); }
-}
-
 /* AI summary arrives after the result; it fades in, pending text breathes. */
 .ai-summary {
   animation: fade-up 380ms ease both;
@@ -419,7 +380,7 @@ nav a.active {
   50% { opacity: 1; }
 }
 
-/* 11. Status lines arrive instead of swapping abruptly, buttons answer a
+/* 10. Status lines arrive instead of swapping abruptly, buttons answer a
  * press, and the drop target leans in while a file hovers over it. */
 .status:not(.hidden) {
   animation: fade-up 300ms ease both;
@@ -460,8 +421,6 @@ nav a.active {
   .camera-controls,
   .camera-hint,
   .camera-video,
-  .js .map-pins .pin,
-  .js .map-pins .pin-you,
   .status:not(.hidden),
   .ai-summary,
   .ai-summary-pending {

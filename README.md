@@ -115,14 +115,13 @@ FastAPI backend (Vercel serverless, Python 3.12)
   │  full ensemble / selective INT8 / remote worker supported)
   ├─ Groq educational summary, lazy at PDF time (static fallback)
   ├─ Supabase Postgres + Storage (scan records)
-  ├─ Clinic fallback: bundled Pakistan OSM snapshot + live Overpass
+  ├─ Clinic finder: Google Places (New) Text Search, one call per search
   └─ ReportLab PDF report generation
 
-Clinic search runs in the browser first: Photon (dermatology names to
-25 km) and Overpass (everything within 10 km) in parallel, whichever
-answers first renders immediately and the merged list replaces it;
-results are cached 10 minutes per ~1 km area. The backend `/clinics`
-snapshot tier is the last fallback. The camera is a fixed
+Clinic search is one backend call to Google Places (New) Text Search
+with a circle around the visitor: no browser-side map queries, no tier
+ladder, no cache. The list shows dermatology names first, then other
+clinics, split at 10 km with the nearest skin doctors up to 25 km below. The camera is a fixed
 full-viewport portion on laptop and mobile (no page scroll), and the
 capture is cropped to exactly the framed portion. The frontend has no
 login/history screens; routes are `/`, `/scan`, `/result`, `/clinics`,
@@ -153,7 +152,7 @@ headers, and request-id access logs that never log bodies or query strings.
 | `POST /clinical-summary` | Plain-language educational summary for a result |
 | `POST /report` | PDF report for a result |
 | `GET/POST /history`, `GET /history/lesions`, `GET /history/{lesion_id}` | Longitudinal lesion history (Supabase Auth) |
-| `GET /clinics` | Backend clinic fallback: bundled Pakistan OSM snapshot topped up from live Overpass (the page's primary search is browser-side Photon + Overpass in parallel) |
+| `GET /clinics` | Nearby skin clinics from Google Places (New) Text Search, Pro field mask, monthly cap guard; a Google failure or an exhausted allowance is a 200 with `status: unavailable` and a reason |
 | `GET /geocode` | Typed-place resolution for the clinic finder (Nominatim, Photon fallback) |
 | `POST /feedback`, `GET /feedback/summary` | Result feedback; summary is admin-only |
 
@@ -234,22 +233,22 @@ the main campus is absent from both geocoders' candidate lists.
 
 Search tiers, fastest honest answer first:
 
-| Tier | Source | Notes |
+| Step | Source | Notes |
 |---|---|---|
-| Browser, parallel | [Photon](https://photon.komoot.io/) name searches (skin/derma/hospital/clinic…) to 25 km **and** [Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API) `around:10km` | Both start together; first answer renders immediately with a "still checking" status, merged final list replaces it. Measured near Manawan, Lahore (2026-12-25): Photon ~5.5 s, Overpass ~6.3 s, so parallel + progressive replaced a 12–25 s sequential stack. Results cached 10 min per ~1 km area |
-| Backend fallback | `GET /clinics`: bundled Pakistan snapshot (`backend/data/pakistan_health_facilities.json.gz`, OSM extract 2026-12-23) topped up from live Overpass when thin | Only when both browser tiers return nothing. `data_snapshot` carries the bundle date; a failure is a 503 with the reason, never a fake empty area |
+| 1 | Google Places (New) Text Search, circle around the visitor | One call, `maxResultCount: 20`, field mask `places.id, displayName, formattedAddress, location, types, googleMapsUri` (Text Search Pro). Measured 2026-12-25: Nashik 0.31 s, Lahore 0.28 s |
+| 2 | Same list, ranked in the API | Dermatology names first (skin/derma/cosmetolog/aesthet/laser in the name), then other clinics, each nearest first; the page splits at 10 km and shows the nearest skin doctors up to 25 km below |
 
-Data is OpenStreetMap-derived: © OpenStreetMap contributors, ODbL 1.0,
-attributed with every result. No third-party places provider and no API
-key: Google Places would give richer Pakistan clinic data (5,000 free
-Nearby Searches/month at Pro fields) but requires a billing account with
-a card, which this project deliberately does not use; it is the
-documented upgrade path if that ever changes, with OSM as fallback.
+No phone number and no rating are requested: both are Enterprise-tier
+fields, and asking for either moves the whole call off the Pro tier
+(5,000 free calls/month globally, 35,000 with India pricing) onto the
+Enterprise tier (1,000 / 7,000). The monthly counter in
+`places_usage` stops the search before the cap is crossed, and a failure
+or an exhausted allowance comes back as an empty list with a reason and
+a Google Maps search link, never as a stale list.
 
-A place is badged a dermatologist from its OSM tags **and** name, and the
-name rules drop dental, eye, ENT, homeopathy, physiotherapy and
-veterinary names, so a dental centre tagged dermatology in OSM is never
-shown as a skin doctor.
+Results are Google Places data: "Powered by Google" is printed under the
+list. Places content is not cached (the terms allow storing a place ID
+and coordinates, not names or addresses), so every search is one call.
 
 ## Limitations
 

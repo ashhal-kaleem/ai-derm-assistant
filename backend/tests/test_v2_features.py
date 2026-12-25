@@ -104,7 +104,7 @@ def test_longitudinal_lesion_history():
 
 
 def test_nearby_clinics_endpoint(monkeypatch):
-    from src.services.geolocation_service import GeolocationService
+    from src.services.places_service import PlacesResult, PlacesService
 
     mock_clinics = [
         {
@@ -113,19 +113,18 @@ def test_nearby_clinics_endpoint(monkeypatch):
             "lon": 74.3587,
             "distance_km": 1.2,
             "address": "123 Medical Center Way",
-            "phone": "+1-555-0199",
             "category": "Dermatology",
             "is_dermatology": True,
             "directions_url": "https://www.google.com/maps/dir/?api=1&destination=31.5204,74.3587",
         }
     ]
     monkeypatch.setattr(
-        GeolocationService,
-        "search_clinics",
-        lambda self, lat, lon, radius_km=10.0, deadline=None: mock_clinics,
+        PlacesService,
+        "search",
+        lambda self, lat, lon, radius_km=25.0: PlacesResult(
+            clinics=mock_clinics, radius_km=radius_km
+        ),
     )
-    # London: no bundle covers it, so this exercises the live-only path. A
-    # bundled country answers from its snapshot before the live tier is asked.
     response = client.get("/clinics?lat=51.5074&lon=-0.1278")
     assert response.status_code == 200
     data = response.json()
@@ -134,6 +133,8 @@ def test_nearby_clinics_endpoint(monkeypatch):
     assert data["clinics"][0]["name"] == "St. John Skin Clinic"
     assert data["clinics"][0]["distance_km"] == 1.2
     assert "directions_url" in data["clinics"][0]
+    assert data["source"] == "google"
+    assert data["attribution"] == "Powered by Google"
 
 
 def test_backup_script_fails_closed_without_credentials(monkeypatch):

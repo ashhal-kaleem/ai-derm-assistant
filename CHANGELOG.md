@@ -8,6 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Clinic finder now answers from Google Places (New) Text Search: one
+  backend call with a 25 km circle, Pro field mask only (`id`,
+  `displayName`, `formattedAddress`, `location`, `types`,
+  `googleMapsUri`), ranked dermatology-first and split at 10 km on the
+  page. Measured 2026-12-25: 0.31 s Nashik, 0.28 s Lahore, against
+  13-18 s for the Overpass tier. Removed with it: the browser-side
+  Photon + Overpass search (`clinicSearch.js`), the Overpass service and
+  its circuit breaker, the bundled Pakistan snapshot and its builder,
+  the 10-minute browser cache and the 6-hour edge cache (Google's terms
+  do not allow caching place names or addresses), and the embedded
+  OpenStreetMap tile map with its numbered pins (Places data may only be
+  shown on a Google map). No phone number and no rating: both are
+  Enterprise-tier fields. New `places_usage` monthly counter
+  (`PLACES_MONTHLY_CAP`, default 32,000) stops the call before the
+  monthly allowance is spent.
 - Heatmap is inline with the result again (owner decision 2026-12-25,
   same day as the entry below): the frontend requests
   `generate_summary=false` only, so result + occlusion heatmap arrive in

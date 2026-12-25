@@ -66,6 +66,13 @@ class Settings(BaseSettings):
     GROQ_API_KEY: Optional[str] = Field(default=None, repr=False)
     GROQ_MODEL: str = "openai/gpt-oss-120b"
     GROQ_TIMEOUT_SECONDS: float = 8.0  # per request; on timeout the static summary is used
+
+    # Google Places API (New) for the clinic finder. Server-side only: the key
+    # never reaches the browser. Empty means the clinic search reports itself
+    # unconfigured instead of failing a request.
+    GOOGLE_MAPS_API_KEY: Optional[str] = Field(default=None, repr=False)
+    # Monthly guard for Text Search Pro (35,000/month with India pricing).
+    PLACES_MONTHLY_CAP: int = 32000
     
     # Supabase Persistence (Secret masked in __repr__)
     SUPABASE_URL: Optional[str] = None

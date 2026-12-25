@@ -402,6 +402,13 @@ nav a.active {
   border-style: solid;
 }
 
+/* 11. Count Up. Only the digits change, and they sit in the same space the
+ * finished number takes (tabular figures), so the line never changes width and
+ * nothing below it moves while it counts. */
+.countup {
+  font-variant-numeric: tabular-nums;
+}
+
 /* Anyone who asked their device for less motion gets none of this. */
 @media (prefers-reduced-motion: reduce) {
   .view-enter,

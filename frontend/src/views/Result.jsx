@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { clinicalSummary, heatmap as fetchHeatmap, photoDataUrl, report } from "../api.js";
 import { getScan } from "../state.js";
+import CountUp from "../components/CountUp.jsx";
 import {
   ABSTAIN,
   CLASS_PLAIN,
@@ -166,7 +167,9 @@ export default function Result({ navigate }) {
                 <span className="prob-bar">
                   <i style={{ width: `${Math.max(0, Math.min(100, row.pct)).toFixed(1)}%` }}></i>
                 </span>
-                <span className="prob-pct">{row.pct.toFixed(1)}%</span>
+                <span className="prob-pct">
+                  <CountUp value={row.pct} decimals={1} suffix="%" />
+                </span>
               </li>
             ))}
           </ul>

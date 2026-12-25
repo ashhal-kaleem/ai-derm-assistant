@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { downscale, predict } from "../api.js";
+import { downscale, predict, warmup } from "../api.js";
 import { getScan, setScan } from "../state.js";
 import { startProgress } from "../motion.js";
 
@@ -54,6 +54,7 @@ export default function Scan({ navigate }) {
 
   useEffect(() => {
     aliveRef.current = true;
+    warmup();
     return () => {
       aliveRef.current = false;
       // Leaving mid-scan cancels the request instead of yanking the visitor
@@ -239,7 +240,7 @@ export default function Scan({ navigate }) {
 
     setAnalyzing(true);
     setStatus({
-      text: "Analysing the photo. This usually takes about 15 seconds; the first scan after a quiet period can take longer while the service wakes up.",
+      text: "Analysing the photo and preparing the heatmap. This usually takes 15-30 seconds; the first scan after a quiet period can take longer while the service wakes up.",
       kind: "busy",
     });
     const stopProgress = startProgress(progressRef.current);
@@ -253,24 +254,27 @@ export default function Scan({ navigate }) {
     const giveUp = setTimeout(() => controller.abort(), 120000);
 
     try {
-      let file = selected.size > MAX_BYTES ? await downscale(selected) : selected;
+      // Always shrink to 1024px before upload: the model resizes to 448
+      // anyway, and a full-resolution phone photo is megabytes of upload
+      // and decode time for zero prediction benefit.
+      let file = await downscale(selected, 1024, 0.88);
       if (file.size > MAX_BYTES) {
         // One gentler pass for photos that are still over the limit, rather
         // than sending them to a certain 413.
         file = await downscale(file, 1024, 0.8);
       }
-      const result = await predict(
-        file,
-        {
-          age: ageValue,
-          sex: sex ? sex.toLowerCase() : "",
-          site,
-          familyHistory: family === "Yes" ? true : family === "No" ? false : null,
-        },
-        controller.signal
-      );
+      const options = {
+        age: ageValue,
+        sex: sex ? sex.toLowerCase() : "",
+        site,
+        familyHistory: family === "Yes" ? true : family === "No" ? false : null,
+      };
+      const result = await predict(file, options, controller.signal);
       if (!aliveRef.current) return;
-      setScan({ result, photo: previewUrlRef.current });
+      // Keep the uploaded file and options so the result page can fetch
+      // the heatmap (and, for the PDF, the summary) after showing the
+      // prediction. In memory only, like the rest of the scan state.
+      setScan({ result, photo: previewUrlRef.current, file, options });
       navigate("/result");
     } catch (err) {
       if (!aliveRef.current) return;

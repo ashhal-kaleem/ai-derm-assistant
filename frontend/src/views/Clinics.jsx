@@ -265,7 +265,12 @@ export default function Clinics() {
   // refused permission leaves the page working.
   async function onPlaceSubmit(event) {
     event.preventDefault();
-    const query = place.trim();
+    await searchPlace(place);
+  }
+
+  // One path for the typed field and the example chips, so both behave the same.
+  async function searchPlace(value) {
+    const query = String(value || "").trim();
     if (query.length < 2) {
       setStatus({ text: "Type your area, for example Gulberg, Lahore.", kind: "err" });
       return;
@@ -424,6 +429,40 @@ export default function Clinics() {
             Search
           </button>
         </form>
+        {!result && !loading && !busy && (
+          <div>
+            <p className="clin-intro">
+              Dermatologists come first, then other skin clinics, nearest to the area you pick.
+              Nothing is searched until you ask.
+            </p>
+            <div className="clin-chips">
+              <span>Try</span>
+              <button
+                className="chip"
+                type="button"
+                onClick={() => {
+                  setPlace("Gulberg, Lahore");
+                  searchPlace("Gulberg, Lahore");
+                }}
+              >
+                Gulberg
+              </button>
+              <button
+                className="chip"
+                type="button"
+                onClick={() => {
+                  setPlace("Lahore");
+                  searchPlace("Lahore");
+                }}
+              >
+                Lahore
+              </button>
+              <button className="chip" type="button" onClick={onUseLocation}>
+                Use my location
+              </button>
+            </div>
+          </div>
+        )}
         {coarse && (
           <div className="clin-choice" role="group" aria-label="Search from an approximate position">
             <p>

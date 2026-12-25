@@ -6,7 +6,6 @@ import {
   CLASS_PLAIN,
   CONFIDENCE_NOTE,
   TIER,
-  meaningLines,
   surety,
   topClasses,
 } from "../ui.js";
@@ -22,7 +21,6 @@ export default function Result({ navigate }) {
   const [aiSummary, setAiSummary] = useState(
     () => (scan && scan.result && scan.result.llm_explanation) || null
   );
-  const [summaryPending, setSummaryPending] = useState(false);
 
   // A result only exists after a scan, so a cold visit goes back to the start.
   useEffect(() => {
@@ -40,7 +38,13 @@ export default function Result({ navigate }) {
   // An abstention has no class to show, so the breakdown stays hidden there:
   // listing classes would name a lesion the model refused to name.
   const rows = abstained ? [] : topClasses(result, 3);
-  const lines = abstained ? ABSTAIN.meaning : meaningLines(result);
+  // Owner decision 2026-12-25: the side panel shows the AI summary only,
+  // not the deterministic meaning lines above it. The backend returns a
+  // plain-language static note when Groq is unavailable, so this panel
+  // is never empty once the fetch settles; abstentions carry their
+  // guidance text in llm_explanation already.
+  const [summaryFailed, setSummaryFailed] = useState(false);
+  const [summaryAttempt, setSummaryAttempt] = useState(0);
   // Only an inline image the API generated belongs in this <img>; anything
   // else (an external URL, a script scheme) is dropped, not rendered.
   const heatmap =
@@ -76,20 +80,20 @@ export default function Result({ navigate }) {
   useEffect(() => {
     if (!scan || aiSummary || result.is_actionable === false) return undefined;
     let alive = true;
-    setSummaryPending(true);
     clinicalSummary(result, scan.options)
       .then((summary) => {
-        if (alive && summary) setAiSummary(summary);
+        if (!alive) return;
+        if (summary) setAiSummary(summary);
+        else setSummaryFailed(true);
       })
-      .catch(() => {})
-      .finally(() => {
-        if (alive) setSummaryPending(false);
-      });
+      .catch(() => {
+        if (alive) setSummaryFailed(true);
+      })
     return () => {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [summaryAttempt]);
 
   async function downloadPdf(event) {
     event.preventDefault();
@@ -180,20 +184,35 @@ export default function Result({ navigate }) {
         </div>
         <div className="meaning" id="meaning">
           <h3 data-reveal>What this means</h3>
-          {lines.map((line) => (
-            <p key={line} data-reveal>
-              {line}
-            </p>
-          ))}
           {aiSummary ? (
             <p className="ai-summary" data-reveal>
               {aiSummary}
             </p>
-          ) : summaryPending ? (
+          ) : summaryFailed ? (
+            <>
+              <p className="ai-summary" data-reveal>
+                {abstained
+                  ? ABSTAIN.meaning.join(" ")
+                  : "The summary could not be loaded. The result above still stands: have this lesion examined in person, especially if it changes, bleeds or does not heal."}
+              </p>
+              {!abstained && (
+                <button
+                  className="btn light"
+                  type="button"
+                  onClick={() => {
+                    setSummaryFailed(false);
+                    setSummaryAttempt((n) => n + 1);
+                  }}
+                >
+                  Try summary again
+                </button>
+              )}
+            </>
+          ) : (
             <p className="ai-summary ai-summary-pending" aria-live="polite">
               Writing a plain-language summary…
             </p>
-          ) : null}
+          )}
         </div>
       </section>
       <div className="result-btns">

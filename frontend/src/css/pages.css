@@ -46,10 +46,8 @@
 .meaning{padding-left:14px;font-size:20px;line-height:1.35}
 .meaning h3{font-size:20px;font-weight:400;margin-bottom:8px}
 .meaning p{margin-bottom:22px}
-.ai-summary{border-top:1.5px solid #d9d2c4;padding-top:14px;font-size:17px;line-height:1.5;color:#3d382e}
-.ai-summary::before{content:"AI SUMMARY";display:block;font-size:11px;letter-spacing:.14em;color:var(--muted);margin-bottom:6px}
+.ai-summary{font-size:20px;line-height:1.45;color:#2a271f}
 .ai-summary-pending{color:var(--muted)}
-.ai-summary-pending::before{content:"AI SUMMARY"}
 .result-btns{display:flex;gap:20px;align-items:center;margin:34px 0 40px}
 .result-btns .btn{padding:16px 26px}
 .newscan{font-size:20px;margin-left:10px}

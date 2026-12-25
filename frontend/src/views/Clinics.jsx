@@ -285,13 +285,11 @@ export default function Clinics() {
       }, 2500),
       setTimeout(() => {
         if (seq === searchSeq.current) {
-          setStatus({ text: "The live map is slow — falling back to saved map data…", kind: "busy" });
+          setStatus({ text: "The live map is slow — still checking both map sources…", kind: "busy" });
         }
       }, 9000),
     ];
-    try {
-      const body = await searchClinicsNear(lat, lon, SEARCH_RADIUS_KM, controller.signal);
-      if (seq !== searchSeq.current) return;
+    const applyBody = (body, partial = false) => {
       if (body && body.status === "unavailable") {
         setResult(null);
         setStatus({
@@ -316,7 +314,9 @@ export default function Clinics() {
         const dermatologistsWithin = withinRows.filter((c) => c.is_dermatology).length;
         setSub(
           originNote +
-            (dermatologistsWithin
+            (partial
+              ? "Nearby clinics so far — the dermatologist check is still running."
+              : dermatologistsWithin
               ? "Dermatologists first within " + SEARCH_RADIUS_KM + " km, then other clinics."
               : "No dermatologist is listed within " +
                 SEARCH_RADIUS_KM +
@@ -332,8 +332,9 @@ export default function Clinics() {
             : DERMATOLOGY_RADIUS_KM;
         const fromSnapshot = Boolean(body.data_snapshot);
         setStatus({
-          text:
-            "Within " +
+          text: partial
+            ? "Showing what the live map found so far — still checking for dermatologists…"
+            : "Within " +
             answeredKm +
             " km." +
             (outsideDermatologists.length
@@ -346,9 +347,9 @@ export default function Clinics() {
                 body.data_snapshot +
                 "), not live."
               : ""),
-          kind: "",
+          kind: partial ? "busy" : "",
         });
-      } else {
+      } else if (!partial) {
         // An empty list means the map data answered and knows of nothing here;
         // a source that could not answer comes back as a 503 instead.
         const searched = body && typeof body.radius_km === "number" ? body.radius_km : SEARCH_RADIUS_KM;
@@ -363,6 +364,22 @@ export default function Clinics() {
           kind: "err",
         });
       }
+    };
+    try {
+      const body = await searchClinicsNear(
+        lat,
+        lon,
+        SEARCH_RADIUS_KM,
+        controller.signal,
+        (partialBody) => {
+          if (seq !== searchSeq.current) return;
+          // First tier answered: show its clinics now, keep searching.
+          applyBody(partialBody, true);
+          setLoading(false);
+        }
+      );
+      if (seq !== searchSeq.current) return;
+      applyBody(body);
     } catch (err) {
       if (seq !== searchSeq.current || (err && err.name === "AbortError")) return;
       setResult(null);

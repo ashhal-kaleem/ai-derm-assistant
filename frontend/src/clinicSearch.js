@@ -97,7 +97,7 @@ async function photonQuery(term, lat, lon, bbox, signal) {
     limit: "40",
   });
   PHOTON_TAGS.forEach((tag) => params.append("osm_tag", tag));
-  const response = await fetchWithTimeout(`${PHOTON_URL}?${params}`, {}, 15000, signal);
+  const response = await fetchWithTimeout(`${PHOTON_URL}?${params}`, {}, 8000, signal);
   if (!response.ok) throw new Error(`Photon HTTP ${response.status}`);
   return (await response.json()).features || [];
 }
@@ -107,18 +107,6 @@ async function searchPhoton(lat, lon, radiusKm, signal) {
   const results = await Promise.allSettled(
     PHOTON_TERMS.map((term) => photonQuery(term, lat, lon, bbox, signal))
   );
-  for (let index = 0; index < results.length; index += 1) {
-    if (results[index].status === "rejected" && !(signal && signal.aborted)) {
-      try {
-        results[index] = {
-          status: "fulfilled",
-          value: await photonQuery(PHOTON_TERMS[index], lat, lon, bbox, signal),
-        };
-      } catch {
-        // Keep the rejected result; other terms may still have answered.
-      }
-    }
-  }
   if (results.every((result) => result.status === "rejected")) {
     throw new Error("Photon unavailable");
   }
@@ -151,7 +139,7 @@ async function searchPhoton(lat, lon, radiusKm, signal) {
 
 function buildOverpassQuery(lat, lon, radiusM) {
   const around = `(around:${radiusM},${lat},${lon})`;
-  return `[out:json][timeout:12];
+  return `[out:json][timeout:8];
 (
   nwr["healthcare"]${around};
   nwr["amenity"~"^(clinic|doctors|hospital)$"]${around};
@@ -166,7 +154,7 @@ async function queryOverpass(query, signal) {
     const response = await fetchWithTimeout(
       url,
       { method: "POST", body: new URLSearchParams({ data: query }) },
-      15000,
+      10000,
       signal
     );
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -232,63 +220,107 @@ function rank(places, radiusKm) {
   return [...dermatology, ...general];
 }
 
-export async function searchClinicsNear(lat, lon, radiusKm = 10, signal) {
+const CACHE_TTL_MS = 10 * 60 * 1000;
+
+function cacheKey(lat, lon, radius) {
+  // Rounded to ~1 km: repeat searches in the same area answer instantly,
+  // a genuinely different spot is a different key.
+  return `clinics:${lat.toFixed(2)},${lon.toFixed(2)},${radius}`;
+}
+
+function readCache(key) {
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (!raw) return null;
+    const entry = JSON.parse(raw);
+    if (!entry || Date.now() - entry.at > CACHE_TTL_MS) return null;
+    return entry.body;
+  } catch {
+    return null;
+  }
+}
+
+function writeCache(key, body) {
+  try {
+    sessionStorage.setItem(key, JSON.stringify({ at: Date.now(), body }));
+  } catch {
+    // Private mode / quota: caching is an optimisation, never a failure.
+  }
+}
+
+export async function searchClinicsNear(lat, lon, radiusKm = 10, signal, onPartial) {
   const radius = Math.min(Math.max(1, Number(radiusKm) || 10), 50);
   const searchKm = Math.max(radius, DERM_SEARCH_MIN_KM);
+  const key = cacheKey(lat, lon, radius);
+  const cached = readCache(key);
+  if (cached) return { ...cached, cached: true };
 
-  let photonPlaces = [];
-  try {
-    photonPlaces = rank(toPlaces(await searchPhoton(lat, lon, searchKm, signal), lat, lon), radius);
-  } catch (error) {
-    if (signal && signal.aborted) throw error;
-  }
-
-  // Photon is name search: around Manawan it can return only far skin clinics
-  // and none of the hospitals 1-6 km away. The old list came from Overpass at
-  // the chosen radius, so top up whenever the within-radius list is thin.
-  // Far dermatologists stay in their separate section below; they no longer
-  // displace or outrank the nearby list.
-  const photonWithin = photonPlaces.filter((place) => place.distance_km <= radius).length;
-  if (photonWithin >= 6) {
+  const attribution = "© OpenStreetMap contributors, ODbL 1.0";
+  const build = (photonPlaces, overpassPlaces) => {
+    const clinics = rank([...photonPlaces, ...overpassPlaces], radius);
+    if (!clinics.length) return null;
     return {
-      clinics: photonPlaces,
+      clinics,
       radius_km: radius,
       dermatology_radius_km: searchKm,
-      source: "photon",
-      attribution: "© OpenStreetMap contributors, ODbL 1.0",
+      source:
+        photonPlaces.length && overpassPlaces.length
+          ? "photon+overpass"
+          : photonPlaces.length
+            ? "photon"
+            : "overpass",
+      attribution,
     };
+  };
+
+  // Photon (dermatology names to 25 km) and Overpass (everything within
+  // the chosen radius) run in PARALLEL. Measured 2026-12-25 near Manawan:
+  // one Photon query 5.5s, Overpass 6.3s -- sequentially that stacked to
+  // 12s+ before retries; in parallel the slower tier is the ceiling, and
+  // whichever answers first is shown immediately via onPartial while the
+  // other finishes. Ranking/merging rules are unchanged.
+  const photonPromise = searchPhoton(lat, lon, searchKm, signal)
+    .then((elements) => toPlaces(elements, lat, lon))
+    .catch((error) => {
+      if (signal && signal.aborted) throw error;
+      return [];
+    });
+  const overpassPromise = queryOverpass(
+    buildOverpassQuery(lat, lon, Math.round(radius * 1000)),
+    signal
+  )
+    .then((data) => toPlaces(data.elements || [], lat, lon))
+    .catch((error) => {
+      if (signal && signal.aborted) throw error;
+      return [];
+    });
+
+  let photonPlaces = null;
+  let overpassPlaces = null;
+  const tagged = [
+    photonPromise.then((places) => ({ tier: "photon", places })),
+    overpassPromise.then((places) => ({ tier: "overpass", places })),
+  ];
+  const first = await Promise.race(tagged);
+  if (first.tier === "photon") photonPlaces = first.places;
+  else overpassPlaces = first.places;
+
+  const partial = build(photonPlaces || [], overpassPlaces || []);
+  if (partial && onPartial && !(signal && signal.aborted)) {
+    onPartial({ ...partial, partial: true });
   }
 
-  try {
-    const data = await queryOverpass(
-      buildOverpassQuery(lat, lon, Math.round(radius * 1000)),
-      signal
-    );
-    const overpassPlaces = toPlaces(data.elements || [], lat, lon);
-    const merged = rank([...photonPlaces, ...overpassPlaces], radius);
-    if (merged.length) {
-      return {
-        clinics: merged,
-        radius_km: radius,
-        dermatology_radius_km: searchKm,
-        source: photonPlaces.length ? "photon+overpass" : "overpass",
-        attribution: "© OpenStreetMap contributors, ODbL 1.0",
-      };
-    }
-  } catch (error) {
-    if (signal && signal.aborted) throw error;
-  }
+  if (photonPlaces === null) photonPlaces = await photonPromise;
+  if (overpassPlaces === null) overpassPlaces = await overpassPromise;
 
-  if (photonPlaces.length) {
-    return {
-      clinics: photonPlaces,
-      radius_km: radius,
-      dermatology_radius_km: searchKm,
-      source: "photon",
-      attribution: "© OpenStreetMap contributors, ODbL 1.0",
-    };
+  const merged = build(photonPlaces, overpassPlaces);
+  if (merged) {
+    writeCache(key, merged);
+    return merged;
   }
 
   const body = await backendClinics(lat, lon, radius, signal);
-  return { ...body, dermatology_radius_km: radius };
+  const fallback = { ...body, dermatology_radius_km: radius };
+  if (fallback.clinics && fallback.clinics.length) writeCache(key, fallback);
+  return fallback;
 }

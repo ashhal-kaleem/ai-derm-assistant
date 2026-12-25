@@ -245,6 +245,23 @@ export async function geocode(query, signal) {
   return response.json();
 }
 
+// Name the place a search is centred on. It is a label, never a gate: a failed
+// lookup returns null so the page still shows the clinics it found.
+export async function reverseGeocode(lat, lon, signal) {
+  if (!BASE) return null;
+  const response = await request(
+    BASE + "/reverse-geocode?lat=" + encodeURIComponent(lat) + "&lon=" + encodeURIComponent(lon),
+    { signal },
+    12000
+  );
+  if (!response.ok) return null;
+  try {
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+
 export async function clinics(lat, lon, radiusKm, signal) {
   assertConfigured();
   let query = "?lat=" + encodeURIComponent(lat) + "&lon=" + encodeURIComponent(lon);

@@ -83,6 +83,12 @@ function getPosition(options) {
   });
 }
 
+// A fix this coarse is not a position, it is a region: a desktop browser with
+// no GPS derives it from the network, and it can name a city the visitor is not
+// in. Past this line the list is not shown on its own; the visitor can still ask
+// for it. A phone's GPS fix (tens of metres) never comes near this.
+const VERY_COARSE_ACCURACY_M = 20000;
+
 // The last area the visitor typed, so the next visit starts from the place they
 // named instead of a guess about where they are. It is never searched on its
 // own: the box is only prefilled, and the Search button is theirs to press.
@@ -121,6 +127,9 @@ export default function Clinics() {
   const [result, setResult] = useState(null); // { body, rows, origin }
   // The last area the visitor typed, offered on the next visit.
   const [lastArea, setLastArea] = useState(null); // { name, lat, lon }
+  // A fix too coarse to search on its own: held here until the visitor asks for
+  // it, so a network guess never becomes a clinic list by itself.
+  const [coarse, setCoarse] = useState(null); // { lat, lon, city, accuracy }
 
   const listRef = useRef(null);
   const placeInputRef = useRef(null);
@@ -265,6 +274,7 @@ export default function Clinics() {
     if (abortRef.current) abortRef.current.abort();
     // A typed place supersedes a location chain that is still running.
     locateGen.current += 1;
+    setCoarse(null);
     const controller = new AbortController();
     abortRef.current = controller;
 
@@ -295,7 +305,17 @@ export default function Clinics() {
   async function onUseLocation() {
     const gen = ++locateGen.current;
     if (abortRef.current) abortRef.current.abort();
+    setCoarse(null);
     await locateAndSearch(gen);
+  }
+
+  // The visitor asked for the list from a coarse fix anyway. It is searched with
+  // the same warning line, so the list is never mistaken for an exact position.
+  async function searchAnyway() {
+    const held = coarse;
+    setCoarse(null);
+    if (!held) return;
+    await search(held.lat, held.lon, deviceNote(held.accuracy, held.city));
   }
 
   async function locateAndSearch(gen) {
@@ -331,6 +351,15 @@ export default function Clinics() {
       const { latitude, longitude, accuracy } = best.coords;
       const city = await cityName(latitude, longitude);
       if (gen !== locateGen.current) return;
+      if (typeof accuracy === "number" && accuracy > VERY_COARSE_ACCURACY_M) {
+        setCoarse({ lat: latitude, lon: longitude, city, accuracy });
+        setLoading(false);
+        setBusy(false);
+        // The block under the type box carries the message and the way forward;
+        // a second copy in the status line would only repeat it.
+        setStatus({ text: "", kind: "" });
+        return;
+      }
       await search(latitude, longitude, deviceNote(accuracy, city));
       return;
     }
@@ -395,6 +424,18 @@ export default function Clinics() {
             Search
           </button>
         </form>
+        {coarse && (
+          <div className="clin-choice" role="group" aria-label="Search from an approximate position">
+            <p>
+              Your browser's location is only accurate to about ±
+              {Math.round(coarse.accuracy / 100) / 10} km, so the clinics below may be
+              the wrong city. Type your area above for exact results.
+            </p>
+            <button className="btn btn-quiet" type="button" onClick={searchAnyway}>
+              Search anyway
+            </button>
+          </div>
+        )}
         {lastArea && !result && (
           <p className="clin-last">
             Last time: {lastArea.name}

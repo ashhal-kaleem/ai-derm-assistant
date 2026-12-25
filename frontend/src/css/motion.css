@@ -542,6 +542,30 @@ nav a.active {
   transition-property: background-color, color, transform;
 }
 
+/* 16. Rotating Text and Scrambled Text (reactbits components). Both bring their
+ * own CSS, which is written for a demo page; these rules only put them in this
+ * page's own type and line: the rotating word stays inside the hero line, and
+ * the verdict keeps the h1's size, spacing and weight. */
+.home-hero p.hero-rotate {
+  margin: 22px 0 0;
+  font-size: 17px;
+  color: var(--muted);
+}
+
+.home-hero p.hero-rotate .text-rotate {
+  display: inline-flex;
+  vertical-align: bottom;
+}
+
+#tier-heading .scrambled-text,
+#tier-heading .scrambled-text p {
+  margin: 0;
+  max-width: none;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+
 /* Anyone who asked their device for less motion gets none of this. */
 @media (prefers-reduced-motion: reduce) {
   .view-enter,

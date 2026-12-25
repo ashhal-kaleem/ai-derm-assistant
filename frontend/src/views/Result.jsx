@@ -10,6 +10,12 @@ import {
   surety,
   topClasses,
 } from "../ui.js";
+import ScrambledText from "../components/reactbits/ScrambledText.jsx";
+
+// The scramble runs once on mount; with reduced motion the verdict is plain text.
+const REDUCED =
+  typeof window.matchMedia === "function" &&
+  window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export default function Result({ navigate }) {
   const [scan] = useState(() => getScan());
@@ -152,7 +158,21 @@ export default function Result({ navigate }) {
       <p className="eyebrow">YOUR RESULT</p>
       <div className="result-head">
         <span className="swatch" id="tier-swatch" style={{ background: tier.swatch }}></span>
-        <h1 id="tier-heading">{tier.heading}</h1>
+        <h1 id="tier-heading">
+          {REDUCED ? (
+            tier.heading
+          ) : (
+            <ScrambledText
+              className="result-verdict"
+              radius={0}
+              clickBurst={false}
+              duration={1}
+              scrambleChars=".:"
+            >
+              {tier.heading}
+            </ScrambledText>
+          )}
+        </h1>
       </div>
       <p className="result-sub" id="result-sub">
         {abstained ? ABSTAIN.sub : `Most likely: ${plain}. ${surety(result.confidence || 0)}`}

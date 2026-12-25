@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import TechText from "../components/TechText.jsx";
 import SplitText from "../components/SplitText.jsx";
+import RotatingText from "../components/reactbits/RotatingText.jsx";
 import { magnet } from "../motion.js";
 import homeArm from "../../assets/home-arm.jpg";
 
@@ -11,6 +12,14 @@ import homeArm from "../../assets/home-arm.jpg";
 // reads as one sentence to a screen reader; the canvases are decoration and are
 // hidden from the accessibility tree.
 const NARROW = "(max-width: 700px)";
+
+// reactbits' RotatingText cycles the word itself; with reduced motion the line
+// is plain text so nothing moves.
+const REDUCED =
+  typeof window.matchMedia === "function" &&
+  window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const ROTATE = ["mole", "spot", "rash", "patch"];
 
 const LINES = ["A second look", "at your skin."];
 
@@ -64,6 +73,24 @@ export default function Home() {
               </span>
             ))}
           </h1>
+          <p className="hero-rotate">
+            Check a{" "}
+            {REDUCED ? (
+              ROTATE[0]
+            ) : (
+              <RotatingText
+                texts={ROTATE}
+                mainClassName="hero-rotate-word"
+                rotationInterval={2000}
+                splitBy="characters"
+                staggerDuration={0.015}
+                initial={{ y: "100%", opacity: 0 }}
+                animate={{ y: 0, opacity: 1 }}
+                exit={{ y: "-120%", opacity: 0 }}
+                transition={{ type: "spring", damping: 30, stiffness: 400 }}
+              />
+            )}
+          </p>
           <p>
             Photograph a spot. Our model returns a risk level, a heatmap of what it looked at, and
             plain next steps. It is not a diagnosis.

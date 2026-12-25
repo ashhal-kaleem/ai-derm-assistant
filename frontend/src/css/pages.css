@@ -68,6 +68,16 @@
 .clin-grid h1{font-size:80px}
 .clin-sub{font-size:20px;margin:16px 0 18px}
 .clinic{border-top:var(--rule);padding:11px 0 12px;display:flex;justify-content:space-between}
+/* A clinic name or an address must never widen the page on a phone. Every box
+   in the chain is allowed to shrink below its content, so the name wraps and
+   "Directions" stays on screen instead of pushing the page past the viewport;
+   a word with no spaces breaks rather than spilling. */
+.clin-grid,
+.clin-listcol,
+.clinic,
+.clinic > div{min-width:0}
+.clinic h3,
+.clinic .meta{overflow-wrap:anywhere}
 .clinic h3{font-size:24px;font-weight:400;display:inline}
 .tag{background:#e3dccb;font-size:13px;padding:3px 8px;border-radius:3px;vertical-align:middle;margin-left:8px}
 .clinic .meta{color:var(--muted);font-size:17px;margin-top:5px}

@@ -6,11 +6,11 @@ from typing import Any, Dict, Optional
 from PIL import Image, ImageOps
 
 from starlette.concurrency import run_in_threadpool
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 
 from src.api.dependencies import (
     get_current_user,
-    get_geolocation_service,
+    get_places_service,
     get_groq_service,
     get_history_service,
     get_inference_service,
@@ -49,11 +49,7 @@ from src.domain.models import (
     normalize_anatomical_site,
 )
 from src.services.geocoding import GeocodeError, geocode
-from src.services.geolocation_service import (
-    EMPTY_MESSAGE,
-    ClinicSearchError,
-    GeolocationService,
-)
+from src.services.places_service import EMPTY_MESSAGE, PlacesError, PlacesService
 from src.services.groq_service import GroqService
 from src.services.history_service import HistoryService
 from src.services.inference_service import InferenceService
@@ -479,36 +475,36 @@ def get_lesion_timeline(
 @router.get(
     "/clinics",
     response_model=ClinicSearchResponse,
-    responses={200: {"model": ClinicSearchResponse, "description": "An empty list with status unavailable when no map source could answer"}},
+    responses={
+        200: {
+            "model": ClinicSearchResponse,
+            "description": "An empty list with status unavailable when the map source could not answer",
+        }
+    },
     tags=["Geolocation"],
     dependencies=[Depends(enforce_standard_rate_limit)],
 )
 def find_nearby_clinics(
-    response: Response,
-    lat: float = Query(..., description="User latitude"),
-    lon: float = Query(..., description="User longitude"),
-    radius_km: float = Query(25.0, le=50.0, description="Search radius in kilometers (default 25, max 50)"),
-    geo_service: GeolocationService = Depends(get_geolocation_service),
+    lat: float = Query(..., ge=-90, le=90, description="User latitude"),
+    lon: float = Query(..., ge=-180, le=180, description="User longitude"),
+    radius_km: float = Query(
+        25.0, gt=0, le=50, description="Search radius in kilometers (default 25, max 50)"
+    ),
+    places: PlacesService = Depends(get_places_service),
 ):
     """
-    Nearby dermatologists and skin clinics.
+    Nearby dermatologists and skin clinics from Google Places (New).
 
-    One live source: the OpenStreetMap Overpass tier, with a bundled dated India
-    snapshot behind it inside India. 503 means the live tier failed and nothing
-    else could answer; an empty list means the source answered and knows of
-    nothing in the radius.
+    One Text Search call answers the whole list, so there is no tier to wait on
+    and nothing to widen. A Google failure or an exhausted monthly allowance comes
+    back as 200 with status "unavailable" and a reason: a map source that could not
+    answer is not this page failing, and a 5xx turned an honest "we could not
+    check" into an error state in the browser. The list is empty in that case,
+    never stale and never invented.
     """
     try:
-        # Rounded to ~100 m: nearby visitors share one CDN cache entry,
-        # and exact GPS coordinates never reach the map providers.
-        result = geo_service.search(lat=round(lat, 3), lon=round(lon, 3), radius_km=radius_km)
-    except ClinicSearchError as exc:
-        # 200 with status "unavailable", not a server error: a busy map source is
-        # not this page failing, and a 503 turned an honest "we could not check"
-        # into an error state in the browser. The body still carries the reason,
-        # so the page says "busy" or "broken" instead of "no doctors nearby", and
-        # the log line keeps the outage visible to monitoring. It is never a
-        # silent fake result: the list is empty and the status says why.
+        result = places.search(lat=lat, lon=lon, radius_km=radius_km)
+    except PlacesError as exc:
         logger.warning(f"Clinic search unavailable ({exc.reason}): {exc}")
         return ClinicSearchResponse(
             clinics=[],
@@ -516,18 +512,12 @@ def find_nearby_clinics(
             message=exc.user_message,
             reason=exc.reason,
         )
-    if result.clinics:
-        # A good list for an area stays good for hours; caching it at the
-        # edge means the next visitor there does not wait on busy public
-        # map instances at all. Empty answers are never cached.
-        response.headers["Cache-Control"] = "public, s-maxage=21600, stale-while-revalidate=86400"
     return ClinicSearchResponse(
-        clinics=[ClinicItem(**c) for c in result.clinics],
+        clinics=[ClinicItem(**clinic) for clinic in result.clinics],
         message=None if result.clinics else EMPTY_MESSAGE,
         source=result.source,
-        data_snapshot=result.snapshot,
         attribution=result.attribution,
-        radius_km=result.radius_km or radius_km,
+        radius_km=result.radius_km,
     )
 
 

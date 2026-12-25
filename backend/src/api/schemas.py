@@ -139,18 +139,19 @@ class LesionHistoryResponse(BaseModel):
 
 
 class ClinicItem(BaseModel):
+    """One clinic row. Deliberately no phone and no rating: both are Google
+    Enterprise-tier fields, and the list stays on the Pro tier."""
+
     name: str
     lat: float
     lon: float
     distance_km: Optional[float] = None
     address: Optional[str] = None
-    phone: Optional[str] = None
     category: Optional[str] = None
     is_dermatology: bool = False
     directions_url: str
-    # True when this row was added from the bundled OSM snapshot rather than the
-    # live source, so the page can say where that row came from.
-    from_snapshot: bool = False
+    # The Google Maps listing for this place, when Google returned one.
+    maps_url: Optional[str] = None
 
 
 class GeocodeResponse(BaseModel):
@@ -163,17 +164,13 @@ class ClinicSearchResponse(BaseModel):
     clinics: List[ClinicItem]
     status: str = "ok"
     message: Optional[str] = None
-    # Which source answered: "overpass" (live OpenStreetMap) or "snapshot"
-    # (the bundled dated India copy, used only when the live tier gave no list).
+    # The source that answered: "google" (Places API New).
     source: Optional[str] = None
-    # The snapshot's date when source is "snapshot", so the page can say the
-    # data is a dated copy and not live.
-    data_snapshot: Optional[str] = None
-    # The OSM attribution the licence requires; the page prints it with the data.
+    # The attribution Google requires; the page prints it with the data.
     attribution: Optional[str] = None
-    # The radius the results actually came from: an empty answer at the
-    # requested radius is widened to 25 and then 50 km before giving up.
+    # The radius that was searched, so the page never labels a 25 km list as 10 km.
     radius_km: Optional[float] = None
-    # Why the search failed, when it did: "busy" is worth retrying, "broken" and
-    # "unreachable" are not the caller's fault and need different wording.
+    # Why the search failed, when it did: "quota" means the monthly allowance is
+    # spent, "google_error" and "unreachable" are worth retrying later, and
+    # "not_configured" means the server has no key.
     reason: Optional[str] = None

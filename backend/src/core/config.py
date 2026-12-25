@@ -52,7 +52,10 @@ class Settings(BaseSettings):
     # checkpoints/v3/ holds model_v3.json (classes, preprocessing, temperature,
     # melanoma threshold) and the member .onnx files.
     MODEL_V3_DIR: Optional[str] = None  # default: backend/checkpoints/v3
-    ONNX_THREADS: int = 2
+    # 1 thread measured faster than 2 on the 1-vCPU free hosts this runs
+    # on (compact prediction 10.0 s vs 11.9 s local 1-CPU, 2026-12-25);
+    # extra threads just contend. Override via env on bigger hosts.
+    ONNX_THREADS: int = 1
     DEFAULT_TEMPERATURE: float = 1.0
     INFERENCE_WORKER_URL: Optional[str] = None  # optional external ONNX worker base URL
     INFERENCE_WORKER_TOKEN: Optional[str] = Field(default=None, repr=False)

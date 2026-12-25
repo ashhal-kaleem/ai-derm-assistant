@@ -154,31 +154,19 @@ export function downscale(file, maxSide = 1600, quality = 0.9) {
     .catch(() => file);
 }
 
-function scanForm(file, options) {
+export async function predict(file, options = {}, signal) {
+  assertConfigured();
+
   const form = new FormData();
   form.append("file", file);
+  form.append("save_to_cloud", "true");
   if (options.age) form.append("age", String(options.age));
   if (options.sex) form.append("sex", options.sex);
   const site = mapSite(options.site);
   if (site) form.append("anatomical_site", site);
   if (options.familyHistory === true) form.append("history_of_melanoma", "true");
-  return form;
-}
 
-export async function predict(file, options = {}, signal) {
-  assertConfigured();
-
-  const form = scanForm(file, options);
-
-  // Result first, decoration after: the occlusion heatmap is most of the
-  // prediction time and the Groq summary is only printed in the PDF
-  // report, so neither blocks the result page. The heatmap is fetched
-  // from /heatmap once the result is on screen; the summary is generated
-  // when the report is downloaded.
-  const response = await request(
-    BASE + "/predict?generate_summary=false&include_heatmap=false&save_to_cloud=true",
-    { method: "POST", body: form, signal }
-  );
+  const response = await request(BASE + "/predict", { method: "POST", body: form, signal });
   if (!response.ok) {
     const err = await readError(response);
     throw friendlyError(response, err.message);
@@ -274,55 +262,10 @@ export async function clinics(lat, lon, radiusKm, signal) {
 }
 
 
-// The occlusion heatmap for a prediction already on screen. Failure is
-// cosmetic — the caller keeps the result and just omits the overlay.
-export async function heatmap(file, options, targetClass) {
-  assertConfigured();
-  const form = scanForm(file, options || {});
-  form.append("target_class", targetClass);
-  const response = await request(
-    BASE + "/heatmap",
-    { method: "POST", body: form },
-    90000
-  );
-  if (!response.ok) {
-    const err = await readError(response);
-    throw friendlyError(response, err.message || "The heatmap could not be created.");
-  }
-  const body = await response.json();
-  return typeof body.heatmap_b64 === "string" ? body.heatmap_b64 : null;
-}
-
-// Groq clinical summary, generated lazily for the PDF report instead of
-// blocking every scan on it.
-export async function clinicalSummary(result, options) {
-  assertConfigured();
-  const opts = options || {};
-  const response = await request(
-    BASE + "/clinical-summary",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        top_class: result.predicted_class,
-        top_name: result.class_name,
-        // Class-level risk from the prediction itself, not the display
-        // tier: the summary prompt treats them as different facts.
-        risk_level:
-          (result.probabilities || []).find((p) => p.class_code === result.predicted_class)
-            ?.risk_level || "BENIGN",
-        calibrated_confidence: result.confidence,
-        uncertainty_score: 0,
-        age: opts.age || null,
-        sex: opts.sex || null,
-        anatomical_site: mapSite(opts.site) || null,
-        history_of_melanoma:
-          opts.familyHistory === true ? true : opts.familyHistory === false ? false : null,
-      }),
-    },
-    30000
-  );
-  if (!response.ok) return null;
-  const body = await response.json();
-  return typeof body.clinical_summary === "string" ? body.clinical_summary : null;
+// Fire-and-forget backend wake-up. The scan page calls this on mount so
+// the serverless function and model load overlap the visitor choosing a
+// photo, instead of stacking onto the prediction itself.
+export function warmup() {
+  if (!BASE) return;
+  fetch(BASE + "/health").catch(() => {});
 }

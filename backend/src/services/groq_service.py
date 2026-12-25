@@ -38,6 +38,29 @@ BANNED_ABSOLUTES = (
     "definitely benign",
     "definitely not cancer",
     "cannot be cancer",
+    "zero risk",
+    "entirely benign",
+    "no treatment needed",
+    "no treatment is needed",
+    "you have melanoma",
+    "you have cancer",
+    "diagnosed with",
+)
+
+# Specific treatments and survival statistics never belong in a screening
+# note: the knowledge cards mention cryotherapy, Mohs surgery and 5-year
+# survival, and a model copying them turns education into a treatment plan.
+BANNED_CLINICAL_SPECIFICS = (
+    "cryotherapy",
+    "mohs",
+    "5-fu",
+    "fluorouracil",
+    "imiquimod",
+    "survival rate",
+    "5-year survival",
+    "five-year survival",
+    "chemotherapy",
+    "radiotherapy",
 )
 
 # A yellow or red tier must leave the patient with something to do.
@@ -91,6 +114,61 @@ _UNICODE_FOLD = str.maketrans(
 MAX_CHARS = 600
 MAX_WORDS = 90
 MIN_CHARS = 40
+
+
+# Plain-language, validator-safe descriptions per class. Deliberately NOT
+# the raw knowledge-card text: those cards say "harmless" / "zero risk" and
+# name treatments, which must never reach a patient note.
+SAFE_CARD_TEXT = {
+    "nv": (
+        "a common mole, a cluster of pigment-making cells that is usually "
+        "non-cancerous",
+        "Watch it for change in size, shape or colour, and have a "
+        "dermatologist confirm it if it changes, itches or bleeds.",
+    ),
+    "mel": (
+        "melanoma, a serious type of skin cancer that can spread if it is "
+        "not caught early",
+        "See a dermatologist as soon as possible for an in-person "
+        "examination; do not wait to see whether it changes.",
+    ),
+    "bcc": (
+        "basal cell carcinoma, a slow-growing skin cancer that rarely "
+        "spreads far but keeps growing where it is",
+        "Book a dermatologist promptly to confirm it and discuss removal.",
+    ),
+    "akiec": (
+        "actinic keratosis, sun-damaged skin that can turn into skin "
+        "cancer over time",
+        "Have a dermatologist look at it within the next few weeks rather "
+        "than only watching it.",
+    ),
+    "bkl": (
+        "a seborrheic keratosis, a common warty growth that is usually "
+        "non-cancerous",
+        "It usually needs no treatment, but a dermatologist should confirm "
+        "it if it catches, bleeds or changes.",
+    ),
+    "df": (
+        "a dermatofibroma, a common firm bump under the skin that is "
+        "usually non-cancerous",
+        "These usually stay the same for years; a dermatologist should "
+        "confirm it if it grows, hurts or changes.",
+    ),
+    "vasc": (
+        "a blood-vessel spot such as a cherry angioma, usually "
+        "non-cancerous",
+        "A dermatologist should confirm it if it bleeds, grows quickly or "
+        "looks different from your other spots.",
+    ),
+}
+
+TIER_MEANING = {
+    "green": "the result looks benign, so routine watching is the plan",
+    "yellow": "it needs watching and a professional check, because the "
+    "model is not certain enough to call it benign",
+    "red": "the result needs prompt in-person attention",
+}
 
 
 ZONE_FOR_RISK = {
@@ -151,7 +229,7 @@ def validate_summary(text: str, triage_zone: Optional[str] = None) -> bool:
     def has(phrases) -> bool:
         return any(p in lowered or p in loose for p in phrases)
 
-    if has(BANNED_ABSOLUTES):
+    if has(BANNED_ABSOLUTES) or has(BANNED_CLINICAL_SPECIFICS):
         return False
 
     zone = (triage_zone or "").lower()
@@ -193,26 +271,35 @@ class GroqService:
         patient_metadata: Optional[Dict[str, Any]] = None,
         triage_zone: Optional[str] = None,
         triage_label: Optional[str] = None,
+        runner_up: Optional[Dict[str, Any]] = None,
     ) -> str:
         """Generate a patient educational narrative that matches the displayed triage tier."""
         card = get_knowledge_card(prediction.top_class)
 
         if not self.client:
             return self._build_static_summary(
-                prediction, card, patient_metadata, triage_zone, triage_label
+                prediction, card, patient_metadata, triage_zone, triage_label, runner_up
             )
 
         system_instruction = (
-            "You write short, plain-language educational notes about an AI skin-lesion triage result for a patient. "
+            "You write a short educational note about an AI skin-lesion screening result, "
+            "for the person who took the photo. Reading level: plain everyday English, "
+            "short sentences, no medical jargon without explaining it. "
             "The result comes from an automated model, not a doctor, and is not a diagnosis. "
-            "RULES: "
-            "1. Strictly 2 to 3 sentences total (under 75 words). "
-            "2. NEVER use markdown tables, bullet points, headers, asterisks, or pipe characters. "
-            "3. No conversational preamble. "
-            "4. Cover: 1) What the suggested lesion type is in plain terms, 2) What the displayed triage tier means, and 3) The recommended next step. "
-            "5. The triage tier given to you is authoritative. Never upgrade or downgrade it, and never describe a non-green tier as low risk. "
-            "6. Never claim certainty and never tell the patient a doctor visit is unnecessary; always say a dermatologist should confirm. "
-            "7. Never use the words harmless, safe, or no danger."
+            "STRUCTURE, exactly 3 sentences: "
+            "Sentence 1: what the suggested lesion type is, in plain terms, phrased as "
+            "'looks most like' -- never 'you have'. "
+            "Sentence 2: what the displayed tier means and, when the result was a close "
+            "call, say so honestly instead of sounding certain. "
+            "Sentence 3: the one next step, with its timeframe. "
+            "RULES: under 80 words total. No markdown, bullets, headers, asterisks or "
+            "pipe characters. No preamble. Do not repeat percentages. Never name a "
+            "specific treatment, medicine, surgery type or survival statistic. "
+            "The displayed tier is authoritative: never upgrade or downgrade it, and "
+            "never describe a yellow or red tier as low risk. Never claim certainty, "
+            "never say a doctor visit is unnecessary, and never use the words harmless, "
+            "safe, no danger, or zero risk. Always leave the reader knowing a "
+            "dermatologist should confirm the result."
         )
 
         patient_section = ""
@@ -236,17 +323,39 @@ class GroqService:
                 )
 
         effective_zone, effective_label = resolve_triage(prediction, triage_zone, triage_label)
+        plain_what, plain_next = SAFE_CARD_TEXT.get(
+            prediction.top_class,
+            ("a skin lesion the model could not describe in plain terms",
+             "A dermatologist should examine it in person."),
+        )
+        confidence = prediction.calibrated_confidence
+        certainty = (
+            "the model is fairly confident"
+            if confidence >= 0.85
+            else "the model is moderately confident"
+            if confidence >= 0.65
+            else "the model is not very confident"
+        )
+        close_call = ""
+        if runner_up and runner_up.get("probability") is not None:
+            margin = confidence - float(runner_up["probability"])
+            if margin < 0.25:
+                close_call = (
+                    f"- Close call: the second possibility was "
+                    f"{runner_up.get('name') or runner_up.get('class_code')}, "
+                    f"not far behind. Say the result was close.\n"
+                )
 
         prompt = (
-            f"Model Algorithmic Assessment:\n"
-            f"- Clinical Classification: {prediction.top_name} ({prediction.top_class})\n"
-            f"- Displayed Triage Tier: {effective_zone} ({effective_label})\n"
-            f"- Class-Level Risk: {prediction.risk_level.value}\n"
-            f"- Calibrated Confidence: {prediction.calibrated_confidence * 100:.1f}%\n"
-            f"- Clinical Ground Truth: {card['description']}\n"
-            f"- Recommended Action: {card['urgency']}\n\n"
+            f"Screening result facts:\n"
+            f"- Suggested lesion type: {prediction.top_name} -- {plain_what}\n"
+            f"- Displayed tier: {effective_zone} ({effective_label}), meaning "
+            f"{TIER_MEANING.get(effective_zone, TIER_MEANING['yellow'])}\n"
+            f"- Certainty: {certainty}\n"
+            f"{close_call}"
+            f"- Recommended next step: {plain_next}\n\n"
             f"{patient_section}"
-            f"Write the concise 2-to-3 sentence clinical note for the {effective_zone} tier."
+            f"Write the 3-sentence note for the {effective_zone} tier."
         )
 
         # gpt-oss-20b has its own free-tier quota, so it backs up the main model.
@@ -277,7 +386,7 @@ class GroqService:
                 logger.warning(f"Groq model {model_name} failed: {type(exc).__name__}")
                 continue
         return self._build_static_summary(
-            prediction, card, patient_metadata, effective_zone, effective_label
+            prediction, card, patient_metadata, effective_zone, effective_label, runner_up
         )
 
     def _build_static_summary(
@@ -287,16 +396,42 @@ class GroqService:
         patient_metadata: Optional[Dict[str, Any]] = None,
         triage_zone: Optional[str] = None,
         triage_label: Optional[str] = None,
+        runner_up: Optional[Dict[str, Any]] = None,
     ) -> str:
-        """Concise physician-grade fallback narrative built from static clinical knowledge cards."""
+        """Plain-language fallback in the same voice as the Groq note.
+
+        Built only from SAFE_CARD_TEXT: the raw knowledge cards contain
+        banned absolutes and treatment specifics, and the old fallback
+        printed class-risk enums ("POTENTIALLY_MALIGNANT") at patients.
+        """
+        zone, label = resolve_triage(prediction, triage_zone, triage_label)
+        plain_what, plain_next = SAFE_CARD_TEXT.get(
+            prediction.top_class,
+            ("a skin lesion the model could not describe in plain terms",
+             "A dermatologist should examine it in person."),
+        )
         site_str = ""
         if patient_metadata and patient_metadata.get("anatomical_site"):
             site_str = f" on the {patient_metadata['anatomical_site']}"
-        zone, label = resolve_triage(prediction, triage_zone, triage_label)
+        close = ""
+        if runner_up and runner_up.get("probability") is not None:
+            if prediction.calibrated_confidence - float(runner_up["probability"]) < 0.25:
+                close = (
+                    f" It was a close call with "
+                    f"{runner_up.get('name') or runner_up.get('class_code')}, "
+                    f"so treat the label as uncertain."
+                )
+        urgency = ""
+        if zone == "red" and not any(
+            cue in plain_next.lower() for cue in URGENCY_CUES
+        ):
+            # A red routing tier on a usually-benign class still needs an
+            # urgency cue; the class text alone may not carry one.
+            urgency = " Please arrange this promptly."
         return (
-            f"Clinical impression is consistent with {card['common_name']}{site_str}. "
-            f"Triage tier: {zone} ({label}) at {prediction.calibrated_confidence * 100:.1f}% calibrated confidence, "
-            f"class-level risk {prediction.risk_level.value}. "
-            f"{card['description'].split('.')[0]}. "
-            f"{card['urgency']} A dermatologist should confirm this result."
+            f"This photo looks most like {plain_what}{site_str}. "
+            f"The {zone} tier ({label}) means "
+            f"{TIER_MEANING.get(zone, TIER_MEANING['yellow'])}.{close} "
+            f"{plain_next}{urgency} A dermatologist should confirm this; "
+            f"AI screening is not a diagnosis."
         )

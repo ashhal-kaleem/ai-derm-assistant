@@ -292,11 +292,15 @@ export async function heatmap(file, options, targetClass) {
   return typeof body.heatmap_b64 === "string" ? body.heatmap_b64 : null;
 }
 
-// Groq clinical summary, generated lazily for the PDF report instead of
-// blocking every scan on it.
+// Groq educational summary. Fetched in the background once the result is
+// on screen (and reused for the PDF), so it never blocks the scan itself.
 export async function clinicalSummary(result, options) {
   assertConfigured();
   const opts = options || {};
+  const ranked = [...(result.probabilities || [])].sort(
+    (a, b) => Number(b.probability) - Number(a.probability)
+  );
+  const runnerUp = ranked.find((p) => p.class_code !== result.predicted_class);
   const response = await request(
     BASE + "/clinical-summary",
     {
@@ -311,7 +315,18 @@ export async function clinicalSummary(result, options) {
           (result.probabilities || []).find((p) => p.class_code === result.predicted_class)
             ?.risk_level || "BENIGN",
         calibrated_confidence: result.confidence,
-        uncertainty_score: 0,
+        uncertainty_score:
+          result.uncertainty === "high" ? 0.8 : result.uncertainty === "medium" ? 0.5 : 0.2,
+        // The tier the visitor sees. Sending only class-level risk let
+        // the note read calmer than the badge (benign class, yellow
+        // routing); the backend validates the note against this tier.
+        triage_zone: ["green", "yellow", "red"].includes(result.risk_level)
+          ? result.risk_level
+          : null,
+        triage_label: result.risk_label || null,
+        runner_up_class: runnerUp ? runnerUp.class_code : null,
+        runner_up_name: runnerUp ? runnerUp.class_name : null,
+        runner_up_probability: runnerUp ? Number(runnerUp.probability) : null,
         age: opts.age || null,
         sex: opts.sex || null,
         anatomical_site: mapSite(opts.site) || null,

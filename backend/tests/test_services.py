@@ -6,7 +6,7 @@ from src.services.history_service import HistoryService
 
 
 def test_groq_service_static_fallback():
-    """Verify GroqService produces structured clinical card when API key is missing."""
+    """Verify GroqService produces a plain-language note when API key is missing."""
     service = GroqService(api_key=None)
     pred = PredictionResult(
         top_class="mel",
@@ -19,10 +19,15 @@ def test_groq_service_static_fallback():
         probabilities=[]
     )
     summary = service.generate_clinical_summary(pred)
-    assert "Melanoma" in summary
-    assert "MALIGNANT" in summary
-    assert "82.0%" in summary
-    assert "CRITICAL" in summary or "Clinical Understanding" in summary
+    # Plain-language contract: melanoma named, red tier with urgency,
+    # dermatologist next step -- and no enums, percentages or jargon
+    # printed at the patient.
+    assert "melanoma" in summary.lower()
+    assert "red" in summary.lower()
+    assert "as soon as possible" in summary.lower()
+    assert "dermatologist" in summary.lower()
+    assert "MALIGNANT" not in summary
+    assert "82.0%" not in summary
 
 
 def test_history_service_offline_fallback():

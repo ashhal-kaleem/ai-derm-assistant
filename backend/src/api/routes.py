@@ -638,5 +638,16 @@ async def generate_summary_endpoint(
         groq_service.generate_clinical_summary,
         dummy_pred,
         patient_metadata=patient_meta if patient_meta else None,
+        triage_zone=payload.triage_zone,
+        triage_label=payload.triage_label,
+        runner_up=(
+            {
+                "class_code": payload.runner_up_class,
+                "name": payload.runner_up_name,
+                "probability": payload.runner_up_probability,
+            }
+            if payload.runner_up_class
+            else None
+        ),
     )
     return ClinicalSummaryResponse(clinical_summary=summary_text, model=groq_service.model)

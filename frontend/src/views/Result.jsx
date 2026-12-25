@@ -3,10 +3,10 @@ import { clinicalSummary, heatmap as fetchHeatmap, photoDataUrl, report } from "
 import { getScan } from "../state.js";
 import {
   ABSTAIN,
-  CLASS_MEANING,
   CLASS_PLAIN,
   CONFIDENCE_NOTE,
   TIER,
+  meaningLines,
   surety,
   topClasses,
 } from "../ui.js";
@@ -19,6 +19,10 @@ export default function Result({ navigate }) {
     () => (scan && scan.result && scan.result.heatmap_b64) || null
   );
   const [heatmapPending, setHeatmapPending] = useState(false);
+  const [aiSummary, setAiSummary] = useState(
+    () => (scan && scan.result && scan.result.llm_explanation) || null
+  );
+  const [summaryPending, setSummaryPending] = useState(false);
 
   // A result only exists after a scan, so a cold visit goes back to the start.
   useEffect(() => {
@@ -36,12 +40,7 @@ export default function Result({ navigate }) {
   // An abstention has no class to show, so the breakdown stays hidden there:
   // listing classes would name a lesion the model refused to name.
   const rows = abstained ? [] : topClasses(result, 3);
-  const lines = abstained
-    ? ABSTAIN.meaning
-    : CLASS_MEANING[result.predicted_class] || [
-        "The model could not describe this lesion in plain terms.",
-        "A dermatologist should look at it.",
-      ];
+  const lines = abstained ? ABSTAIN.meaning : meaningLines(result);
   // Only an inline image the API generated belongs in this <img>; anything
   // else (an external URL, a script scheme) is dropped, not rendered.
   const heatmap =
@@ -70,6 +69,28 @@ export default function Result({ navigate }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Groq note in the background: the deterministic side summary is
+  // already on screen, this adds plain-language prose when it arrives
+  // and is reused verbatim in the PDF. Failure just leaves the side
+  // summary standing alone. Abstentions keep their guidance text.
+  useEffect(() => {
+    if (!scan || aiSummary || result.is_actionable === false) return undefined;
+    let alive = true;
+    setSummaryPending(true);
+    clinicalSummary(result, scan.options)
+      .then((summary) => {
+        if (alive && summary) setAiSummary(summary);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setSummaryPending(false);
+      });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   async function downloadPdf(event) {
     event.preventDefault();
     if (downloading) return;
@@ -80,8 +101,21 @@ export default function Result({ navigate }) {
       // blocking every scan on it. An abstention already carries its
       // guidance text from /predict; a failed summary just omits the
       // section, as before.
-      let reportResult = { ...result, heatmap_b64: heatmapB64 || result.heatmap_b64 };
-      if (!reportResult.llm_explanation && result.is_actionable !== false) {
+      let reportResult = {
+        ...result,
+        heatmap_b64: heatmapB64 || result.heatmap_b64,
+        patient_context: scan.options
+          ? {
+              age: scan.options.age || null,
+              sex: scan.options.sex || null,
+              site: scan.options.site || null,
+              familyHistory: scan.options.familyHistory ?? null,
+            }
+          : null,
+      };
+      if (!reportResult.llm_explanation && aiSummary) {
+        reportResult = { ...reportResult, llm_explanation: aiSummary };
+      } else if (!reportResult.llm_explanation && result.is_actionable !== false) {
         const summary = await clinicalSummary(result, scan.options).catch(() => null);
         if (summary) reportResult = { ...reportResult, llm_explanation: summary };
       }
@@ -151,6 +185,15 @@ export default function Result({ navigate }) {
               {line}
             </p>
           ))}
+          {aiSummary ? (
+            <p className="ai-summary" data-reveal>
+              {aiSummary}
+            </p>
+          ) : summaryPending ? (
+            <p className="ai-summary ai-summary-pending" aria-live="polite">
+              Writing a plain-language summary…
+            </p>
+          ) : null}
         </div>
       </section>
       <div className="result-btns">

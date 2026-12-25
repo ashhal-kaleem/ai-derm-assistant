@@ -99,3 +99,41 @@ export function surety(confidence) {
   if (confidence >= 0.6) return "The AI is not fully sure.";
   return "The AI is unsure about this one.";
 }
+
+
+const TIER_ACTION = {
+  green: "Routine watching is fine, but any change, bleeding or new pain means getting it checked in person.",
+  yellow:
+    "This tier means watch it closely and get a professional check, because the model is not certain enough to call it benign.",
+  red: "This tier means prompt in-person attention. Book a dermatologist as soon as you can.",
+};
+
+// The side summary, composed from THIS result instead of the same three
+// static lines for every scan: class meaning, how close the call was,
+// what the displayed tier asks for, and the red flags that override any
+// tier. Deterministic and instant; the Groq note adds prose on top.
+export function meaningLines(result) {
+  const base = CLASS_MEANING[result.predicted_class] || [
+    "The model could not describe this lesion in plain terms.",
+  ];
+  const lines = [base[0]];
+  const rows = topClasses(result, 3);
+  const confidence = Number(result.confidence) || 0;
+  if (rows.length > 1 && confidence - rows[1].pct / 100 < 0.25) {
+    lines.push(
+      `It was a close call: ${rows[1].name.toLowerCase()} was second at ${rows[1].pct.toFixed(0)}%, so treat the label as uncertain.`
+    );
+  } else if (confidence >= 0.9) {
+    lines.push("The model was confident in this label, but confidence is not a diagnosis.");
+  } else if (confidence < 0.65) {
+    lines.push("The model was not very confident here, so an in-person check matters more than the label.");
+  }
+  const tier = ["green", "yellow", "red"].includes(result.risk_level)
+    ? result.risk_level
+    : "yellow";
+  lines.push(TIER_ACTION[tier]);
+  if (tier !== "red") {
+    lines.push("Whatever the tier: a spot that grows, changes colour, bleeds, crusts or does not heal should be examined in person.");
+  }
+  return lines;
+}

@@ -150,7 +150,9 @@ def test_malignant_class_never_falls_back_to_monitor():
     summary = service.generate_clinical_summary(_Pred())
     assert "red" in summary.lower()
     assert "monitor" not in summary.lower()
-    assert "MALIGNANT" in summary
+    # Plain language now: no class-risk enum printed at the patient.
+    assert "MALIGNANT" not in summary
+    assert "melanoma" in summary.lower()
 
 
 def test_benign_class_derives_green_without_a_zone():
@@ -184,3 +186,47 @@ def test_typographic_dashes_do_not_smuggle_a_banned_phrase_past_the_check():
         "A dermatologist should confirm this result soon."
     )
     assert validate_summary(text, "yellow") is False
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "This is entirely benign with zero risk. A dermatologist should confirm it soon.",
+        "You have melanoma. See a dermatologist as soon as possible for treatment.",
+        "It looks like actinic keratosis. Cryotherapy or 5-FU is usually used; see a dermatologist soon.",
+        "Melanoma has a high 5-year survival rate when caught early. See a dermatologist soon.",
+        "No treatment needed for this spot. A dermatologist can confirm it at a check.",
+    ],
+)
+def test_treatment_specifics_and_certainty_are_rejected(text):
+    assert validate_summary(text, "yellow") is False
+
+
+@pytest.mark.parametrize("top_class", ["nv", "mel", "bcc", "akiec", "bkl", "df", "vasc"])
+@pytest.mark.parametrize("zone", ["green", "yellow", "red"])
+def test_static_fallback_is_plain_and_valid_for_every_class_and_tier(top_class, zone):
+    """Offline note: same plain voice, passes its own validator, no enums,
+    no banned absolutes or treatment names from the raw knowledge cards."""
+    service = GroqService(api_key="")
+    service.client = None
+
+    class _Pred:
+        top_name = top_class
+        routing_zone = zone
+        calibrated_confidence = 0.62
+
+        class risk_level:
+            value = "BENIGN"
+
+    _Pred.top_class = top_class
+    summary = service.generate_clinical_summary(
+        _Pred(),
+        triage_zone=zone,
+        triage_label={"green": "Benign", "yellow": "Monitor", "red": "See doctor urgently"}[zone],
+        runner_up={"class_code": "mel", "name": "Melanoma", "probability": 0.51},
+    )
+    assert validate_summary(summary, zone) is True, summary
+    lowered = summary.lower()
+    for banned in ("harmless", "zero risk", "potentially_malignant", "cryotherapy", "mohs"):
+        assert banned not in lowered
+    assert "close call" in lowered

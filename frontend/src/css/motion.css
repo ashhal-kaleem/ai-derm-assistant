@@ -405,6 +405,20 @@ nav a.active {
   50% { box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25), 0 0 0 9px rgba(29, 78, 216, 0); }
 }
 
+/* AI summary arrives after the result; it fades in, pending text breathes. */
+.ai-summary {
+  animation: fade-up 380ms ease both;
+}
+
+.ai-summary-pending {
+  animation: summary-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes summary-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
 /* 11. Status lines arrive instead of swapping abruptly, buttons answer a
  * press, and the drop target leans in while a file hovers over it. */
 .status:not(.hidden) {
@@ -448,7 +462,9 @@ nav a.active {
   .camera-video,
   .js .map-pins .pin,
   .js .map-pins .pin-you,
-  .status:not(.hidden) {
+  .status:not(.hidden),
+  .ai-summary,
+  .ai-summary-pending {
     animation: none !important;
   }
 

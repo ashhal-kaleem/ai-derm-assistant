@@ -49,6 +49,15 @@ class ClinicalSummaryRequest(BaseModel):
     sex: Optional[str] = Field(None, description="Optional patient biological sex ('male', 'female', 'other')")
     anatomical_site: Optional[str] = Field(None, max_length=64, description="Optional lesion anatomical site")
     history_of_melanoma: Optional[bool] = Field(None, description="Optional personal or familial history of melanoma")
+    # The tier the visitor actually sees (green/yellow/red routing zone).
+    # Without it the note is written from class-level risk alone and can
+    # read calmer than the badge -- the exact failure the validator exists
+    # to prevent. Optional for older clients; server derives a safe tier.
+    triage_zone: Optional[str] = Field(None, max_length=16)
+    triage_label: Optional[str] = Field(None, max_length=64)
+    runner_up_class: Optional[str] = Field(None, max_length=16)
+    runner_up_name: Optional[str] = Field(None, max_length=80)
+    runner_up_probability: Optional[float] = Field(None, ge=0.0, le=1.0)
 
 
 class ClinicalSummaryResponse(BaseModel):

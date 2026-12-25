@@ -11,7 +11,7 @@ import About from "./views/About.jsx";
 // highlighting and <main> classes, so the existing CSS applies unchanged.
 // No router library: five routes and one redirect do not need one.
 const ROUTES = {
-  "/": { title: "DermAssist — a second look at your skin", nav: "", className: "", View: Home },
+  "/": { title: "DermAssist — a second look at your skin", nav: "home", className: "", View: Home },
   "/scan": { title: "Scan — DermAssist", nav: "scan", className: "scan-grid", View: Scan },
   "/result": { title: "Result — DermAssist", nav: "scan", className: "", View: Result },
   "/clinics": { title: "Clinics — DermAssist", nav: "clinics", className: "clin-grid", View: Clinics },
@@ -79,10 +79,13 @@ export default function App() {
   return (
     <div className="page">
       <header>
-        <a className="logo" href="/">
+        <a className="logo" href="/" aria-label="DermAssist — back to home" title="Home">
           DermAssist
         </a>
-        <nav>
+        <nav aria-label="Main">
+          <a href="/" className={route.nav === "home" ? "active" : undefined}>
+            Home
+          </a>
           <a href="/scan" className={route.nav === "scan" ? "active" : undefined}>
             Scan
           </a>

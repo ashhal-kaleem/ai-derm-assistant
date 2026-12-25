@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+- `render.yaml` and the Render deploy instructions in
+  `docs/worker-deployment.md`. There is no Render deployment: the
+  Blueprint tried on 2026-12-25 was deleted the same day after service
+  creation failed three times (December free instance-hours exhausted,
+  751.45/750), and the original Render backend was retired in November
+  2026. The worker doc now states the current truth: production serves
+  compact EVA02-S INT8 from Vercel and does not delegate; the Railway
+  worker packaging (`Dockerfile.worker`, `worker.py`, `railway.json`)
+  remains for a future smoke-gated multi-member attempt.
+
 ### Changed
 - Clinic finder now answers from Google Places (New) Text Search: one
   backend call with a 25 km circle, Pro field mask only (`id`,

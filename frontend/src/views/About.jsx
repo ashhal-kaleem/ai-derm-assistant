@@ -1,3 +1,5 @@
+import CountUp from "../components/CountUp.jsx";
+
 // Word blur: the heading generates word by word. Each word starts blurred and
 // transparent and settles in on a stagger; the animation itself lives in
 // css/motion.css. The spaces between words stay real text nodes, not margins,
@@ -72,11 +74,13 @@ export default function About() {
         <div data-reveal>
           <h2>How well it works</h2>
           <p className="big">
-            Caught 85 of every
+            Caught <CountUp value={85} /> of every
             <br />
             100 melanomas
           </p>
-          <p className="test">in a test on 1,975 photos it had never seen.</p>
+          <p className="test">
+            in a test on <CountUp value={1975} /> photos it had never seen.
+          </p>
           <div className="disclaimer">
             DermAssist is not a doctor. It can be wrong.
             <br />

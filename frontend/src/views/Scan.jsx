@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { downscale, predict, warmup } from "../api.js";
 import { getScan, setScan } from "../state.js";
-import { startProgress } from "../motion.js";
+import { startProgress, dotGrid } from "../motion.js";
 
 const MAX_BYTES = 4 * 1024 * 1024;
 
@@ -48,9 +48,14 @@ export default function Scan({ navigate }) {
   const streamRef = useRef(null);
   const cameraRequestRef = useRef(0);
   const progressRef = useRef(null);
+  const dropRef = useRef(null);
   const previewUrlRef = useRef(null);
   const aliveRef = useRef(true);
   const abortRef = useRef(null);
+
+  // The drop target's dot grid follows the pointer across it. Nothing runs on
+  // a touch screen or under reduced motion; the grid itself still shows.
+  useEffect(() => dotGrid(dropRef.current), []);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -321,6 +326,7 @@ export default function Scan({ navigate }) {
         <div
           className={`drop${dragOver ? " over" : ""}${analyzing ? " analyzing" : ""}`}
           id="drop"
+          ref={dropRef}
           onDragOver={(event) => {
             event.preventDefault();
             setDragOver(true);
@@ -339,6 +345,7 @@ export default function Scan({ navigate }) {
             showFile(event.dataTransfer && event.dataTransfer.files[0]);
           }}
         >
+          {!previewUrl && <div className="drop-grid" aria-hidden="true" />}
           {!previewUrl && (
             <span id="drop-placeholder">
               <svg

@@ -402,6 +402,97 @@ nav a.active {
   border-style: solid;
 }
 
+/* 11. Count Up. Only the digits change, and they sit in the same space the
+ * finished number takes (tabular figures), so the line never changes width and
+ * nothing below it moves while it counts. */
+.countup {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 12. Spotlight. A soft light follows the pointer across a clinic card. Fine
+ * pointers only: a touch screen has no hover, so nothing is attached there and
+ * the card keeps the flat hover it always had. The light sits under the text
+ * (z-index 0 with the content raised), so it never dims the clinic's name. */
+.clinic {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.clinic::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    260px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(17, 17, 17, 0.085),
+    rgba(17, 17, 17, 0) 70%
+  );
+  transition: opacity 220ms ease;
+}
+
+.clinic > * {
+  position: relative;
+  z-index: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .clinic:hover::before {
+    opacity: 1;
+  }
+}
+
+/* 13. Dot grid in the scan target. The dots are the empty state's texture; the
+ * pointer brightens the ones around it through a mask, so the grid itself is
+ * one painted layer and the highlight costs no layout. Touch keeps the plain
+ * grid: there is no pointer to follow, and a tap must not leave a light stuck
+ * on the page. The grid is only rendered while the target is empty. */
+.drop-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: radial-gradient(circle, rgba(17, 17, 17, 0.18) 1px, transparent 1.6px);
+  background-size: 20px 20px;
+  background-position: 10px 10px;
+  opacity: 0.7;
+}
+
+.drop-grid::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(circle, rgba(17, 17, 17, 0.85) 1.4px, transparent 1.9px);
+  background-size: 20px 20px;
+  background-position: 10px 10px;
+  opacity: 0;
+  transition: opacity 240ms ease;
+  -webkit-mask-image: radial-gradient(
+    circle 90px at var(--gx, 50%) var(--gy, 50%),
+    #000 0%,
+    rgba(0, 0, 0, 0) 72%
+  );
+  mask-image: radial-gradient(
+    circle 90px at var(--gx, 50%) var(--gy, 50%),
+    #000 0%,
+    rgba(0, 0, 0, 0) 72%
+  );
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .drop:hover .drop-grid::after {
+    opacity: 1;
+  }
+}
+
+/* The icon and the preview sit above the grid. */
+#drop-placeholder {
+  position: relative;
+  z-index: 1;
+}
+
 /* Anyone who asked their device for less motion gets none of this. */
 @media (prefers-reduced-motion: reduce) {
   .view-enter,
@@ -425,6 +516,16 @@ nav a.active {
   .ai-summary,
   .ai-summary-pending {
     animation: none !important;
+  }
+
+  /* A light that follows the pointer is motion too, so it is not drawn; the
+   * plain card is what remains. */
+  .clinic::before {
+    display: none;
+  }
+
+  .drop-grid::after {
+    display: none;
   }
 
   /* Reduced motion must not leave the heading invisible: the words carry

@@ -206,6 +206,16 @@ Every task follows a strict 4-step atomic verification cycle:
 - `_with_snapshot_fill` and `SNAPSHOT_FILL_BELOW` are deleted: topping up a thin live answer is pointless once the bundle has already answered first. The 30 s `CLINIC_BUDGET_SECONDS` and the Overpass cache and circuit breaker stay, and now bound only the live path.
 - Tests: a covered point answers from the bundle without touching the live tier, a covered point with an empty bundle falls to the live tier, and the live-only path is tested from London.
 
+## 2026-12-25 Clinic finder moved to Google Places (New)
+- Owner decision: replace the OpenStreetMap clinic search with Google Places. Two product calls came with it: no phone number in the list (Enterprise SKU) and no embedded map (Places data must be shown on a Google map).
+- `backend/src/services/places_service.py` is the only clinic source: one Text Search (New) call, circle restriction at the requested radius (max 50 km), `maxResultCount: 20`, field mask `places.id,displayName,formattedAddress,location,types,googleMapsUri`. Billing is the highest field in the mask, so the mask stays on Pro; `nationalPhoneNumber`, `rating`, `websiteUri` and `regularOpeningHours` are never requested.
+- Deleted, not left inert: `geolocation_service.py` (Overpass tier, mirrors, circuit breaker, snapshot merge), `clinic_dataset.py`, `backend/data/pakistan_health_facilities.json.gz`, `scripts/build_clinic_dataset.py`, `tests/test_geolocation.py`, `frontend/src/clinicSearch.js`, and the map/pin code in `Clinics.jsx` with its CSS.
+- `places_usage.py` counts calls per UTC month in Supabase (`places_usage` table: `month text primary key, calls int, updated_at`). The counter fails open (a Supabase error counts as 0 and the search runs), and the read-modify-write can undercount simultaneous searches; it is a guard, not a ledger. `PLACES_MONTHLY_CAP` defaults to 32,000, under the 35,000 India Text Search Pro allowance, with a warning at 80%.
+- No caching: `/clinics` lost its `s-maxage` header and the browser lost its 10-minute session cache, because Google's terms allow storing a place ID indefinitely and coordinates for 30 days, but not caching names or addresses.
+- `lat`/`lon` are now validated (`ge`/`le`): an out-of-range coordinate used to reach the map provider and come back as "the map data service is busy". Failures return 200 with `status: unavailable` and `reason` in `quota`/`google_error`/`unreachable`/`not_configured`.
+- Live measurements 2026-12-25 (Places API, Pro mask): Nashik 0.31 s / 5 results, Lahore 0.28 s / 5 results. Same day, the Overpass path took 13-18 s and returned 2 clinics for Nashik.
+- Remaining: the official Google logo asset for the attribution line, the Supabase table above, and `GOOGLE_MAPS_API_KEY` on the backend project.
+
 ## 2026-12-24 Bundled snapshots: Pakistan only (again)
 - The bundled set is Pakistan alone again: `backend/data/india_health_facilities.json.gz` and the India row in `clinic_dataset.COUNTRIES` are deleted. The builder keeps its India recipe, so rebuilding is an export plus a row, no new code.
 - Trade-off to keep in view: a point outside Pakistan is live-only. When the public Overpass mirrors are down, that search is a 503, and inside Pakistan the bundle answers instantly. That asymmetry is exactly why the India bundle was restored on 2026-12-23 in the first place.

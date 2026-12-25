@@ -9,12 +9,14 @@ the Vercel backend project. Compact full-split metrics: accuracy 0.7706,
 macro F1 0.6594, melanoma recall 0.8639 at the 0.34 threshold, malignant
 AUC 0.9323. Never describe production with full-ensemble metrics.
 
-A worker service exists on Railway Free (512 MB RAM, 1 vCPU, sleeps when
-idle) built from `backend/Dockerfile.worker`, but it is not in the
-production path: both variants tried there failed the production smoke
-test (below). It stays as the packaging for a future multi-member
-attempt, which may only go live behind a passing production smoke test
-(latency and memory) with the compact configuration kept as fallback.
+No worker service is deployed anywhere. One ran briefly on Railway
+Free (512 MB RAM, 1 vCPU) built from `backend/Dockerfile.worker`, but
+both variants tried there failed the production smoke test (below), so
+the owner deleted the `dermassist-worker` service on 2026-12-25; the
+Railway project `gleaming-manifestation` remains, empty. The packaging
+in this repo stays for a future multi-member attempt, which may only go
+live behind a passing production smoke test (latency and memory) with
+the compact configuration kept as fallback.
 
 There is no Render deployment and no `render.yaml` in this repo. A Render
 Blueprint was tried on 2026-12-25 and removed the same day: service
@@ -79,8 +81,9 @@ behind the same smoke gate and explicit owner approval.
 
 ## Host choice (free plan only, checked 2026-12-25)
 
-- **Railway free**: 512 MB RAM, 1 vCPU, sleeps when idle. Current
-  worker host; memory is the binding constraint (above).
+- **Railway free**: 512 MB RAM, 1 vCPU, sleeps when idle. The worker
+  service there was deleted 2026-12-25 after both smoke failures;
+  memory is the binding constraint (above).
 - **Render free**: tried and removed (see status). Do not re-add a
   Blueprint without a working account and free hours.
 - **Hugging Face Spaces** Docker/CPU requires PRO ($9/month). Not free.

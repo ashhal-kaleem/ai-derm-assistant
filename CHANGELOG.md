@@ -16,7 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   2026. The worker doc now states the current truth: production serves
   compact EVA02-S INT8 from Vercel and does not delegate; the Railway
   worker packaging (`Dockerfile.worker`, `worker.py`, `railway.json`)
-  remains for a future smoke-gated multi-member attempt.
+  remains for a future smoke-gated multi-member attempt. The Railway
+  `dermassist-worker` service itself was also deleted on 2026-12-25 at
+  the owner's request (project left empty; worker URL verified 404,
+  production health unaffected).
 
 ### Changed
 - Clinic finder now answers from Google Places (New) Text Search: one

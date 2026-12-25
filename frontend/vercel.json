@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "destination": "/index.html",
-      "source": "/((?!assets/|icons/|favicon\\.svg|manifest\\.webmanifest).*)"
+      "source": "/((?!assets/|icons/|favicon\\.svg|manifest\\.webmanifest|sw\\.js).*)"
     }
   ],
   "headers": [
@@ -30,6 +30,15 @@
         }
       ],
       "source": "/(.*)"
+    },
+    {
+      "source": "/sw.js",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, no-store, must-revalidate"
+        }
+      ]
     }
   ]
 }

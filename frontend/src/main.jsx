@@ -21,3 +21,15 @@ requestAnimationFrame(() => {
     window.setTimeout(() => boot.remove(), 500);
   });
 });
+
+// Service worker: required for Chrome/Android to install the app
+// full-screen instead of adding a browser-tab shortcut. Conservative
+// by design (see public/sw.js): network-first navigations, hashed
+// assets cache-first, API/photos/results never touched.
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {
+      // Installation is an enhancement; the site works without it.
+    });
+  });
+}

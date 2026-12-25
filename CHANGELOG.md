@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- Installable PWA (phase 1, no service worker): web app manifest
+- Installable PWA: web app manifest
   (`DermAssist` short name, standalone display), Apple touch icon and
   iOS standalone meta tags, and the "Scan the Spot" icon (lesion blob in
   camera focus brackets) generated as 192/512/maskable/180 PNGs at build
@@ -23,8 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   never on the plain web) shows an inline boot splash (icon with a moving scan line, name, tagline, progress
   bar) painted before the JS bundle arrives and faded out by main.jsx
   after first paint; after 12 s it admits it is waiting on the
-  connection instead of spinning forever. Offline shell is deliberately
-  deferred until after the viva.
+  connection instead of spinning forever. A conservative service
+  worker (`public/sw.js`) makes Chrome/Android install the app
+  full-screen instead of adding a browser-tab shortcut (observed on
+  the owner's phone 2026-12-25): network-first navigations with the
+  cached shell only as an offline fallback, content-hashed assets
+  cache-first, icons/manifest stale-while-revalidate, and the API
+  origin (scans, photos, results) never intercepted or cached.
 
 ### Removed
 - `render.yaml` and the Render deploy instructions in

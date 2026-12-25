@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { clinics as fetchClinics, geocode, reverseGeocode } from "../api.js";
+import SplitText from "../components/SplitText.jsx";
 import { reveal, spotlight } from "../motion.js";
 
 // The list splits at 10 km so "near me" keeps meaning near me, while the search
@@ -404,11 +405,7 @@ export default function Clinics() {
   return (
     <>
       <div className="clin-head">
-        <h1>
-          Skin doctors
-          <br />
-          near you.
-        </h1>
+        <SplitText as="h1" lines={["Skin doctors", "near you."]} />
         <p className="clin-sub">{sub}</p>
         <button
           className="btn"

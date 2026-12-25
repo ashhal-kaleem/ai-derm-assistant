@@ -1,4 +1,5 @@
 import TechText from "../components/TechText.jsx";
+import SplitText from "../components/SplitText.jsx";
 import homeArm from "../../assets/home-arm.jpg";
 
 // The heading is drawn on a canvas by React Bits' TechText (components/TechText.jsx):
@@ -83,7 +84,7 @@ export default function Home() {
         </div>
       </section>
       <section className="gives" data-reveal>
-        <h2>What a scan gives you</h2>
+        <SplitText lines={["What a scan gives you"]} />
         <div className="gives-3">
           <div>
             <h3>Risk level</h3>
@@ -101,7 +102,7 @@ export default function Home() {
       </section>
 
       <section className="means" data-reveal>
-        <h2 className="sec-h2">What the result means</h2>
+        <SplitText className="sec-h2" lines={["What the result means"]} />
         <p className="sec-lead">Every scan lands in one of three bands. The band is not a diagnosis.</p>
         <div className="means-band" aria-hidden="true">
           <i />
@@ -137,7 +138,7 @@ export default function Home() {
       </section>
 
       <section className="doctor" data-reveal>
-        <h2 className="sec-h2">When to see a doctor instead</h2>
+        <SplitText className="sec-h2" lines={["When to see a doctor instead"]} />
         <p className="sec-lead">Some spots should not wait for a photo.</p>
         <ul className="doctor-list">
           <li>Bleeding or crusting that does not heal</li>
@@ -155,7 +156,7 @@ export default function Home() {
       </section>
 
       <section className="faq" data-reveal>
-        <h2 className="sec-h2">Questions people ask</h2>
+        <SplitText className="sec-h2" lines={["Questions people ask"]} />
         <div className="faq-list">
           <div className="faq-item">
             <h3 className="faq-q">Is this a diagnosis?</h3>
@@ -179,7 +180,7 @@ export default function Home() {
           </div>
         </div>
         <div className="close-cta">
-          <h2>One photo is enough.</h2>
+          <SplitText lines={["One photo is enough."]} />
           <a className="btn" href="/scan">
             Start a scan
           </a>

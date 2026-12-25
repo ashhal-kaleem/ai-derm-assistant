@@ -1,4 +1,5 @@
 import CountUp from "../components/CountUp.jsx";
+import SplitText from "../components/SplitText.jsx";
 
 // Word blur: the heading generates word by word. Each word starts blurred and
 // transparent and settles in on a stagger; the animation itself lives in
@@ -35,7 +36,7 @@ export default function About() {
       </section>
       <section className="about-cols">
         <div data-reveal>
-          <h2>What it can spot</h2>
+          <SplitText lines={["What it can spot"]} />
           <ul className="spot">
             <li>
               <i className="red"></i>Melanoma
@@ -72,7 +73,7 @@ export default function About() {
           </ul>
         </div>
         <div data-reveal>
-          <h2>How well it works</h2>
+          <SplitText lines={["How well it works"]} />
           <p className="big">
             Caught <CountUp value={85} /> of every
             <br />
@@ -88,7 +89,7 @@ export default function About() {
           </div>
         </div>
         <div className="privacy" data-reveal>
-          <h2>Your privacy</h2>
+          <SplitText lines={["Your privacy"]} />
           <p>No account needed. Your photo is stored securely and used only to give you this result.</p>
         </div>
       </section>

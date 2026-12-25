@@ -16,18 +16,22 @@
 <style>
 /* Boot splash, installed app only (html.boot-app, set in the head
    script for standalone display mode): on the plain web it never
-   shows. Inline so it paints before the JS bundle arrives.
-   Matches the PWA icon (deep green-ink) so Android's generated splash,
-   this shell, and the app feel like one opening. Removed by main.jsx
-   after first paint; if the bundle never loads it says so instead of
-   spinning forever. */
-#boot{position:fixed;inset:0;z-index:200;display:none;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:radial-gradient(120% 90% at 50% 42%,#1b2b24 0%,#0d1411 62%);color:#f4f2ec;font-family:Georgia,'Times New Roman',serif;text-align:center;padding:24px;transition:opacity .45s ease}
-html.boot-app #boot{display:flex}
+   shows. It is styled as a continuation of Android's own splash
+   (same solid background_color, same large centred icon) so the two
+   read as one opening instead of two splash screens back to back:
+   the system splash hands over to this shell, the scan line starts
+   moving, and the name/tagline/bar fade in under the icon. Removed
+   by main.jsx after first paint; if the bundle never loads it says
+   so instead of spinning forever. */
+#boot{position:fixed;inset:0;z-index:200;display:none;background:#0d1411;color:#f4f2ec;font-family:Georgia,'Times New Roman',serif;text-align:center;transition:opacity .45s ease}
+html.boot-app #boot{display:block}
 #boot.boot-done{opacity:0;pointer-events:none}
-#boot .boot-icon{position:relative;width:112px;height:112px}
-#boot .boot-icon img{width:112px;height:112px;border-radius:26px;display:block}
-#boot .boot-scan{position:absolute;left:8px;right:8px;height:2px;background:#f0c86e;box-shadow:0 0 12px rgba(240,200,110,.85);animation:boot-scan 1.6s ease-in-out infinite alternate}
-@keyframes boot-scan{from{top:16px}to{top:94px}}
+#boot .boot-icon{position:absolute;left:50%;top:50%;transform:translate(-50%,-60%);width:min(58vw,280px);height:min(58vw,280px)}
+#boot .boot-icon img{width:100%;height:100%;border-radius:22%;display:block}
+#boot .boot-scan{position:absolute;left:7%;right:7%;height:2px;background:#f0c86e;box-shadow:0 0 12px rgba(240,200,110,.85);animation:boot-scan 1.6s ease-in-out infinite alternate}
+@keyframes boot-scan{from{top:15%}to{top:82%}}
+#boot .boot-meta{position:absolute;left:0;right:0;top:calc(50% + min(29vw,140px) + 30px);display:flex;flex-direction:column;align-items:center;gap:12px;padding:0 24px;animation:boot-meta-in .55s ease .45s both}
+@keyframes boot-meta-in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 #boot h1{font-size:40px;font-weight:400;letter-spacing:-.5px;margin:0}
 #boot p{font-family:system-ui,-apple-system,sans-serif;font-size:15px;color:#b9c6bd;margin:0}
 #boot .boot-bar{width:150px;height:3px;border-radius:99px;background:rgba(244,242,236,.16);overflow:hidden}
@@ -35,17 +39,19 @@ html.boot-app #boot{display:flex}
 @keyframes boot-bar{from{transform:translateX(-30%)}to{transform:translateX(175%)}}
 #boot .boot-slow{display:none;max-width:300px;line-height:1.45}
 #boot.boot-slow-on .boot-slow{display:block}
-@media (prefers-reduced-motion:reduce){#boot .boot-scan,#boot .boot-bar i{animation:none}#boot .boot-scan{top:55px}}
+@media (prefers-reduced-motion:reduce){#boot .boot-scan,#boot .boot-bar i,#boot .boot-meta{animation:none}#boot .boot-scan{top:48%}}
 </style>
 <script>document.documentElement.classList.add('js');if(window.matchMedia('(display-mode: standalone)').matches||window.navigator.standalone){document.documentElement.classList.add('boot-app')}</script>
 </head>
 <body>
 <div id="boot" role="status" aria-label="DermAssist is loading">
-<div class="boot-icon"><img src="/icons/icon-192.png" alt=""><span class="boot-scan"></span></div>
+<div class="boot-icon"><img src="/icons/icon-512.png" alt=""><span class="boot-scan"></span></div>
+<div class="boot-meta">
 <h1>DermAssist</h1>
 <p>A second look at your skin</p>
 <div class="boot-bar"><i></i></div>
 <p class="boot-slow">Still loading — this needs an internet connection. Check your connection and reopen the app.</p>
+</div>
 </div>
 <div id="root"></div>
 <script>if(document.documentElement.classList.contains('boot-app')){setTimeout(function(){var b=document.getElementById('boot');if(b)b.classList.add('boot-slow-on')},12000)}</script>

@@ -97,7 +97,7 @@
   "malignant_auc": 0.9502,
   "note": "Kaggle reference, argmax WITHOUT melanoma threshold"
  },
- "tta_execution": "one view per run (lower peak RAM)",
+ "tta_execution": "batched views per member (dynamic batch axis); occlusion patches chunked by 5 on the INT8 member",
  "validated_test_metrics_backend": {
   "n_test": 1975,
   "note": "backend config (EVA02 INT8, 4 views, T and threshold fixed), 0.34 melanoma threshold applied",

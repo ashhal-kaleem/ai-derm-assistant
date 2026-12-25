@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Production `/predict` timed out on Vercel (no response within 90-120 s,
+  measured 2026-12-25) even though `/health` reported the full ensemble
+  loaded: every TTA view and occlusion patch was its own sequential ONNX
+  run, 22 per prediction. Execution is now batched — 4 TTA views in one
+  run per member, occlusion patches chunked by 5 on the INT8 member
+  (explainability only). Same members, views, preprocessing, temperature
+  and threshold, so the validated metrics configuration is unchanged.
+  Run count per prediction: 22 -> 5.
+
 ### Added
 - Open-source licensing, split by artifact: source code under Apache-2.0
   (`LICENSE`), trained weights under CC BY-NC 4.0 with HAM10000 attribution

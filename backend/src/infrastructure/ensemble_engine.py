@@ -144,12 +144,29 @@ class V3EnsembleEngine:
         # short of the full validated ensemble is degraded.
         return self.mode in ("compact", "unavailable")
 
-    def _member_logits(self, name: str, image_batch: np.ndarray, meta: np.ndarray) -> np.ndarray:
+    def _member_logits(
+        self, name: str, image_batch: np.ndarray, meta: np.ndarray, max_batch: int = 5
+    ) -> np.ndarray:
+        """Run one member over a batch of views/patches.
+
+        The ONNX export has a dynamic batch axis, so the 4 TTA views go in
+        one run and the occlusion patches in chunks of ``max_batch`` (chunked
+        to bound peak activation memory on serverless). This changes only
+        execution batching: same members, views, preprocessing, temperature
+        and threshold, so the validated metrics configuration is unchanged.
+        Previously every view/patch was its own run — 22 sequential ONNX
+        runs per prediction — which timed out on Vercel (measured
+        2026-12-25: /predict no response within 90-120 s while /health
+        reported the full ensemble loaded).
+        """
         session = self.sessions[name]
-        out = [
-            session.run(None, {"image": np.ascontiguousarray(image_batch[i:i + 1]), "meta": meta})[0]
-            for i in range(image_batch.shape[0])
-        ]
+        out = []
+        for start in range(0, image_batch.shape[0], max_batch):
+            chunk = np.ascontiguousarray(image_batch[start:start + max_batch])
+            chunk_meta = (
+                np.repeat(meta, chunk.shape[0], axis=0) if meta.shape[0] == 1 else meta[start:start + max_batch]
+            )
+            out.append(session.run(None, {"image": chunk, "meta": np.ascontiguousarray(chunk_meta)})[0])
         return np.concatenate(out, axis=0)
 
     def _remote_infer(self, image: Image.Image, metadata: Optional[Dict[str, Any]]) -> Tuple[np.ndarray, np.ndarray]:
@@ -196,7 +213,11 @@ class V3EnsembleEngine:
             _, saliency = self._remote_infer(image, metadata)
             return saliency
         occ = self.config.get("occlusion", {})
-        preferred = occ.get("member")
+        # Explainability only — the prediction logits above come from the
+        # full ensemble either way. Prefer the INT8 member for the occlusion
+        # passes: it is the cheapest member to run grid*grid+1 times, and
+        # the fp32 member made the heatmap roughly half the prediction cost.
+        preferred = "eva02_small" if "eva02_small" in self.sessions else occ.get("member")
         name = preferred if preferred in self.sessions else next(iter(self.sessions))
         grid = int(occ.get("grid", 4))
         member = next(m for m in self.active_members if m["name"] == name)

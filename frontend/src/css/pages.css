@@ -123,6 +123,13 @@
 .clin-chips span{font-size:16px;color:var(--muted)}
 .chip{font:inherit;font-size:16px;background:transparent;color:var(--ink);border:1.5px solid var(--seg-border);padding:7px 13px;cursor:pointer;border-radius:0}
 .chip:hover{border-color:var(--ink)}
+/* What a scan gives you: the three things the hero paragraph promises, given
+   their own row so the promise is not just a sentence. */
+.gives{margin-top:44px;border-top:var(--rule);padding-top:22px}
+.gives h2{font-family:var(--font-display);font-weight:400;font-size:30px;letter-spacing:-.5px;margin-bottom:18px}
+.gives-3{display:grid;grid-template-columns:repeat(3,1fr);gap:34px}
+.gives-3 h3{font-family:var(--font-display);font-weight:400;font-size:23px;margin-bottom:7px}
+.gives-3 p{font-size:17px;line-height:1.45;color:var(--muted);max-width:330px}
 /* Two candidate search centres, shown only when the device fix and the IP fix
    name different cities. Same quiet buttons as the rest of the page. */
 .clin-choice{margin:0 0 14px;font-size:16px;line-height:1.45;color:var(--muted)}
@@ -148,6 +155,9 @@
   .steps{font-size:17px;margin-top:34px}
   .clin-place{max-width:100%;flex-wrap:wrap}
   .clin-place input{flex:1 1 100%}
+  .gives-3{grid-template-columns:1fr;gap:18px}
+  .gives{margin-top:30px}
+  .gives h2{font-size:24px}
   .scan-grid h1{font-size:42px}
   .scan-sub{font-size:18px}
   .field label{font-size:18px}

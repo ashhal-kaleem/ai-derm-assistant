@@ -82,6 +82,23 @@ export default function Home() {
           <b>03</b>Read the result
         </div>
       </section>
+      <section className="gives">
+        <h2>What a scan gives you</h2>
+        <div className="gives-3">
+          <div>
+            <h3>Risk level</h3>
+            <p>A band, not a verdict: looks benign, keep an eye on it, or see a doctor soon.</p>
+          </div>
+          <div>
+            <h3>The heatmap</h3>
+            <p>The part of the photo the model actually looked at, marked on your own image.</p>
+          </div>
+          <div>
+            <h3>Next steps</h3>
+            <p>What to do next in plain words, and when a dermatologist is the right call.</p>
+          </div>
+        </div>
+      </section>
     </>
   );
 }

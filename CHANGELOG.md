@@ -16,8 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   text-only, so the artwork is pixel maths in a script, output
   gitignored). The website is unchanged in the browser; installed, it
   opens full-screen from the home screen and still needs internet for
-  scan/clinics/summary. Offline shell and an in-page install button are
-  deliberately deferred until after the viva.
+  scan/clinics/summary. An in-page install pill (bottom of every page)
+  opens Chrome's real install dialog via beforeinstallprompt, or shows
+  manual steps on iOS / before the event fires; hidden when standalone
+  and for 14 days after dismissal. Offline shell is deliberately
+  deferred until after the viva.
 
 ### Removed
 - `render.yaml` and the Render deploy instructions in

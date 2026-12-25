@@ -6,6 +6,7 @@ import Scan from "./views/Scan.jsx";
 import Result from "./views/Result.jsx";
 import Clinics from "./views/Clinics.jsx";
 import About from "./views/About.jsx";
+import InstallPrompt from "./InstallPrompt.jsx";
 
 // The same five routes the static site had, with the same titles, nav
 // highlighting and <main> classes, so the existing CSS applies unchanged.
@@ -113,6 +114,7 @@ export default function App() {
           <a href="https://github.com/ashhal-kaleem/ai-derm-assistant">GitHub</a>
         </span>
       </footer>
+      <InstallPrompt />
     </div>
   );
 }

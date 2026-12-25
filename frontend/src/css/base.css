@@ -25,3 +25,17 @@ h1{font-family:var(--font-display);font-weight:400;letter-spacing:-2px;line-heig
   footer{flex-direction:column;gap:10px;font-size:13.5px;line-height:1.4}
   .btn{font-size:17px;padding:13px 18px;white-space:nowrap}
 }
+
+/* Install pill: fixed bottom-centre, below the camera modal (z 100). */
+.install-pill-wrap{position:fixed;left:50%;transform:translateX(-50%);bottom:max(16px,env(safe-area-inset-bottom));z-index:90;width:min(430px,calc(100vw - 28px));animation:install-rise .45s cubic-bezier(.2,.9,.25,1)}
+@keyframes install-rise{from{opacity:0;transform:translate(-50%,18px)}to{opacity:1;transform:translate(-50%,0)}}
+.install-pill{display:flex;align-items:center;gap:12px;background:#0d1411;color:#f4f2ec;border:1.5px solid #0d1411;border-radius:18px;padding:10px 12px;box-shadow:0 14px 38px rgba(10,16,13,.34)}
+.install-pill img{border-radius:10px;flex:none}
+.install-main{flex:1;text-align:left;background:none;border:0;color:inherit;cursor:pointer;font-family:inherit;padding:2px 0}
+.install-main strong{display:block;font-size:17px;line-height:1.15}
+.install-main span{display:block;font-size:13px;color:#b9c6bd;margin-top:2px}
+.install-close{flex:none;width:34px;height:34px;border-radius:50%;border:1px solid rgba(244,242,236,.4);background:none;color:#f4f2ec;font-size:20px;line-height:1;cursor:pointer}
+.install-steps{background:var(--paper);color:var(--ink);border:1.5px solid var(--ink);border-radius:16px;padding:14px 16px;margin-bottom:10px;box-shadow:0 14px 38px rgba(10,16,13,.24);font-size:15px;line-height:1.45}
+.install-steps ol{margin:8px 0 8px 20px}
+.install-steps span{color:var(--muted);font-size:13.5px}
+@media (prefers-reduced-motion: reduce){.install-pill-wrap{animation:none}}

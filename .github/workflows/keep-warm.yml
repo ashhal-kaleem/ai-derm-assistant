@@ -1,0 +1,39 @@
+name: keep-warm
+
+# Keeps the Hugging Face inference worker awake so a real scan never pays
+# the ~20 s cold start. The Space sleeps after 48 h without a request, so
+# this only has to touch it far less often than it does; every 10 minutes
+# is margin, and GitHub Actions on a public repo is free.
+#
+# /health is public on the Space and needs no token. Nothing here touches
+# the model, the inference path or any secret.
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keep-warm
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping the inference worker
+        run: |
+          set -euo pipefail
+          url="https://ashhal-dermassist-worker.hf.space/health"
+          code=$(curl -sS -m 60 -o /tmp/health.json -w '%{http_code}' "$url" || echo "000")
+          echo "GET $url -> HTTP $code at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          cat /tmp/health.json || true
+          echo
+          if [ "$code" != "200" ]; then
+            echo "keep-warm: worker did not answer 200 (got $code)"
+            exit 1
+          fi

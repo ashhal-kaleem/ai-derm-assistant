@@ -46,6 +46,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   production health unaffected).
 
 ### Changed
+- Production serves the full three-member ensemble through the Hugging Face
+  Space inference worker (`model_mode: "worker"`, `degraded: false`) instead
+  of the compact EVA02-only configuration. Measured on 2026-12-26: a scan
+  with the heatmap inline and the Supabase save takes 6.2-6.7 s, against
+  10.85 s on the compact in-process configuration; `/infer` on the worker is
+  3.3-3.9 s. Temperature, the 0.34 melanoma threshold and the risk bands are
+  unchanged and still applied in the backend. `MODEL_CARD.md`, `README.md`
+  and `docs/worker-deployment.md` now state which configuration is live and
+  label compact as the previous config and fallback.
+- `training/v3/README.md` corrected to the stored metrics: balanced accuracy
+  75.36% and macro F1 76.24% (was 74.9% and 0.758), copied from
+  `backend/checkpoints/v3/model_v3.json`, which now matches `MODEL_CARD.md`.
 - Clinic finder now answers from Google Places (New) Text Search: one
   backend call with a 25 km circle, Pro field mask only (`id`,
   `displayName`, `formattedAddress`, `location`, `types`,

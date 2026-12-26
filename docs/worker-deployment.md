@@ -1,22 +1,46 @@
 # Inference worker deployment
 
-## Current status (2026-12-25)
+## Current status (2026-12-26)
 
-Production does **not** delegate to a worker. The Vercel backend serves
-the compact EVA02-S INT8 configuration directly (`model_mode: "compact"`,
-`degraded: true` on `/health`), and `INFERENCE_WORKER_URL` is not set in
-the Vercel backend project. Compact full-split metrics: accuracy 0.7706,
-macro F1 0.6594, melanoma recall 0.8639 at the 0.34 threshold, malignant
-AUC 0.9323. Never describe production with full-ensemble metrics.
+Production **does** delegate to a worker, and that worker serves the full
+three-member ensemble. The worker is a Hugging Face Gradio Space on the
+free ZeroGPU hardware tier (2 vCPU, 16 GB RAM), which has the memory the
+Vercel function and the 512 MB Railway container never had:
 
-No worker service is deployed anywhere. One ran briefly on Railway
-Free (512 MB RAM, 1 vCPU) built from `backend/Dockerfile.worker`, but
-both variants tried there failed the production smoke test (below), so
-the owner deleted the `dermassist-worker` service on 2026-12-25; the
-Railway project `gleaming-manifestation` remains, empty. The packaging
-in this repo stays for a future multi-member attempt, which may only go
-live behind a passing production smoke test (latency and memory) with
-the compact configuration kept as fallback.
+- Space: <https://huggingface.co/spaces/ashhal/dermassist-worker>, endpoint
+  <https://ashhal-dermassist-worker.hf.space>.
+- `GET /health` there: `model_mode: "full_ensemble"`,
+  `active_members: [convnextv2_tiny, effnetv2_s, eva02_small]`,
+  `degraded: false`. Weights 222.5 MB in the Space repo, engine load ~0.5 s.
+- `POST /infer` requires a bearer token (`WORKER_TOKEN` Space secret, set as
+  `INFERENCE_WORKER_TOKEN` in the Vercel project) and returns raw logits plus
+  the occlusion map. Temperature scaling, the 0.34 melanoma threshold, the
+  risk bands and abstention all stay in the Vercel backend, so the model
+  maths are unchanged from the validated configuration.
+- Inference runs on CPU (`CPUExecutionProvider`). No `@spaces.GPU` function
+  is called, so no ZeroGPU quota is consumed; one is declared only because
+  the platform refuses to start a Space that declares none.
+- Measured 2026-12-26: `/infer` 3.3-3.9 s per prediction; a production scan
+  through the API 6.2-6.7 s with the heatmap inline and the Supabase save,
+  3.95 s without the heatmap; worker cold start (container restart) ready in
+  about 16-21 s, so the first scan after the Space has been idle pays that
+  once. A paused Space does not wake on request (it answers 503), so pausing
+  it is not a maintenance mode.
+- Vercel project `ai-derm-assistant-api`: `INFERENCE_WORKER_URL`,
+  `INFERENCE_WORKER_TOKEN`, `INFERENCE_WORKER_TIMEOUT_SECONDS=90`. Production
+  `/health` reports `model_mode: "worker"`,
+  `model_version: "dermassist-v3-ensemble-worker"`, `degraded: false`.
+
+Compact EVA02-S INT8 (accuracy 0.7706, macro F1 0.6594, melanoma recall
+0.8639 at the 0.34 threshold, malignant AUC 0.9323) is the previous
+production configuration (2026-12-22 to 2026-12-26) and the documented
+fallback, not what serves today.
+
+The Railway path below is history. One worker ran briefly on Railway Free
+(512 MB RAM, 1 vCPU) built from `backend/Dockerfile.worker`, but both
+variants tried there failed the production smoke test, so the owner deleted
+the `dermassist-worker` service on 2026-12-25; the Railway project
+`gleaming-manifestation` remains, empty.
 
 There is no Render deployment and no `render.yaml` in this repo. A Render
 Blueprint was tried on 2026-12-25 and removed the same day: service

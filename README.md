@@ -84,25 +84,32 @@ serving. Results at the 0.34 melanoma threshold:
 
 | Variant | Weights | Accuracy | Macro F1 | Melanoma recall | Malignant AUC | Outcome |
 |---|---:|---:|---:|---:|---:|---|
-| Full ensemble (validated config) | 222.5 MB | 0.8359 | 0.7624 | 0.8534 | 0.950 | Lab reference; too heavy for free hosts |
+| **Full ensemble via the inference worker (production today)** | **222.5 MB on the worker** | **0.8359** | **0.7624** | **0.8534** | **0.950** | **Serving since 2026-12-26; `/health` reports `model_mode: "worker"`, `degraded: false`** |
+| Full ensemble, in-process | 222.5 MB | 0.8359 | 0.7624 | 0.8534 | 0.950 | Lab reference; too heavy for the Vercel function |
 | Selective INT8 (ConvNeXt INT8 + EffNet fp32 + EVA02 INT8) | 139.4 MB | 0.8294 | 0.7127 | 0.8691 | 0.9489 | Gate failed on macro F1; smoke test OOM-killed at 452/512 MB idle |
 | All-INT8 (ConvNeXt dyn + EffNet static + EVA02) | 81.6 MB | 0.8370 | 0.7135 | 0.8429 | 0.9467 | Gate failed; not deployed |
-| **Compact EVA02-S INT8 only (production today)** | **30.2 MB** | **0.7706** | **0.6594** | **0.8639** | **0.9323** | **Serving; `/health` reports `model_mode: "compact"`, `degraded: true`** |
+| Compact EVA02-S INT8 only (previous production, 2026-12-22 to 2026-12-26) | 30.2 MB | 0.7706 | 0.6594 | 0.8639 | 0.9323 | Not serving; kept as the documented fallback (`model_mode: "compact"`, `degraded: true`) |
 
 The compact variant keeps melanoma recall close to the ensemble but is
-weaker on rare classes (macro F1 0.6594 vs 0.7624) — that trade-off is
-stated, not hidden: production health and prediction responses name the
-compact model version. A two-member EffNet-fp32 + EVA02 variant measured
+weaker on rare classes (macro F1 0.6594 vs 0.7624). It is no longer what
+production serves: since 2026-12-26 the backend delegates to the inference
+worker and `/health` reports `model_mode: "worker"` with `degraded: false`.
+Prediction responses still name the exact model version that answered, so a
+scan can never be attributed to the wrong configuration. A two-member EffNet-fp32 + EVA02 variant measured
 accuracy 0.8066 / macro F1 0.6891 / melanoma recall 0.8639 offline and is
 the next candidate, behind the same smoke-test gate. Full evaluation
 detail is in [MODEL_CARD.md](MODEL_CARD.md); the deployment story is in
 [`docs/worker-deployment.md`](docs/worker-deployment.md).
 
-Production scan latency (compact, heatmap inline, synthetic smoke image,
-2026-12-25) measured 13.3 s warm; free-tier CPU variance means cold or
-busy scans can take materially longer. The scan page warms the backend on
-mount, uploads are shrunk to 1024 px before sending, and the Groq summary
-is generated lazily at PDF-download time so it never blocks a scan.
+Production scan latency, measured 2026-12-26 with the full ensemble through
+the worker (1024 px test image, heatmap inline, Supabase save): 6.2-6.7 s
+per scan. The same request took 10.85 s on the compact in-process
+configuration the day before, and 3.95 s without the heatmap. The worker
+itself answers `/infer` in 3.3-3.9 s, and a cold worker (container restart)
+is ready in about 16-21 s, so the first scan after the Space has been idle
+pays that once. The scan page warms the backend on mount, uploads are
+shrunk to 1024 px before sending, and the Groq summary is generated lazily
+at PDF-download time so it never blocks a scan.
 
 ## Architecture
 
@@ -111,8 +118,9 @@ React + Vite frontend (Vercel)
         │  HTTPS / JSON + multipart upload
         ▼
 FastAPI backend (Vercel serverless, Python 3.12)
-  ├─ ONNX Runtime inference (compact EVA02 INT8 in production;
-  │  full ensemble / selective INT8 / remote worker supported)
+  ├─ Inference: full three-member ensemble via the Hugging Face Space
+  │  worker (POST /infer, bearer token); in-process ONNX Runtime still
+  │  supports compact EVA02 INT8 and selective INT8 as fallbacks
   ├─ Groq educational summary, lazy at PDF time (static fallback)
   ├─ Supabase Postgres + Storage (scan records)
   ├─ Clinic finder: Google Places (New) Text Search, one call per search

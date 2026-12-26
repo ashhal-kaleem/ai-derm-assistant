@@ -17,15 +17,19 @@
 - **Exact configuration:** [`backend/checkpoints/v3/model_v3.json`](backend/checkpoints/v3/model_v3.json).
   `GET /health` on a deployment reports `model_version`, `model_mode`,
   `active_members`, `expected_members`, and `degraded`. The metrics below
-  apply only when `model_mode` is `full_ensemble`. Serving variants report
-  their own mode and carry their own measured metrics below:
-  `full_ensemble_selective_int8` (ConvNeXt dynamic INT8 + EffNet fp32 +
-  EVA02 INT8; deployed 2026-12-25 but its production smoke test failed —
-  worker idle memory 452 MB of the 512 MB limit, process killed during
-  inference — so it is not the production variant) and `compact`
-  (EVA02 INT8 only, `degraded: true`, the production fallback restored
-  2026-12-25). Neither variant may be
-  presented with the full-ensemble metrics.
+  apply when `model_mode` is `full_ensemble`, and when it is `worker` — the
+  same three members, served by the external inference worker instead of
+  in-process. **Production serves the full ensemble through that worker
+  since 2026-12-26** (`/health` reports `model_mode: "worker"`,
+  `model_version: "dermassist-v3-ensemble-worker"`, `degraded: false`).
+  Serving variants report their own mode and carry their own measured
+  metrics below: `full_ensemble_selective_int8` (ConvNeXt dynamic INT8 +
+  EffNet fp32 + EVA02 INT8; tried on 2026-12-25, its production smoke test
+  failed — idle memory 452 MB of a 512 MB limit, process killed during
+  inference — so it never served) and `compact` (EVA02 INT8 only,
+  `degraded: true`, the single-model configuration that served production
+  from 2026-12-22 to 2026-12-26 and is the documented fallback). Neither
+  variant may be presented with the full-ensemble metrics.
 
 ## Intended use
 

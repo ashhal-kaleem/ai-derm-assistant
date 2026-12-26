@@ -28,7 +28,8 @@
   failed — idle memory 452 MB of a 512 MB limit, process killed during
   inference — so it never served) and `compact` (EVA02 INT8 only,
   `degraded: true`, the single-model configuration that served production
-  from 2026-12-22 to 2026-12-26 and is the documented fallback). Neither
+  from 2026-12-08 to 2026-12-22 and again 2026-12-25 to 2026-12-26, and
+  is the documented fallback). Neither
   variant may be presented with the full-ensemble metrics.
 
 ## Intended use
@@ -96,8 +97,11 @@ driven by rare-class recall (df 0.27, akiec ~0.50). The selective variant was de
 compact mode on every metric, but its production smoke test failed:
 idle memory 452 MB on the 512 MB worker, sampled 486 MB during
 inference, process killed and restarted mid-request (no response in
-110 s). Production therefore fell back to compact EVA02-only, the
-configuration that served scans until 2026-12-22. The selective
+110 s). Production therefore fell back to compact EVA02-only on
+2026-12-25, and since 2026-12-26 serves the exact full ensemble through
+a Hugging Face Space inference worker (`model_mode: "worker"`,
+`degraded: false`; measured scan 6.2-6.7 s warm with the heatmap
+inline). The selective
 variant remains labelled `dermassist-v3-ensemble-selint8` /
 `full_ensemble_selective_int8` so it never claims the metrics above;
 serving it needs a host with more memory or lazy per-member loading.
@@ -105,14 +109,17 @@ serving it needs a host with more memory or lazy per-member loading.
 | Variant | Weights | Accuracy | Macro F1 | Mel recall | Malignant AUC | ECE |
 |---|---|---|---|---|---|---|
 | Selective INT8 (ConvNeXt INT8 + EffNet fp32 + EVA02 INT8) | 139.4 MB | 0.8294 | 0.7127 | 0.8691 | 0.9489 | 0.0341 |
-| Compact (EVA02 INT8 only; production until 2026-12-22) | 30.2 MB | 0.7706 | 0.6594 | 0.8639 | 0.9323 | 0.0958 |
+| Compact (EVA02 INT8 only; production 2026-12-08 to 2026-12-22 and 2026-12-25 to 2026-12-26) | 30.2 MB | 0.7706 | 0.6594 | 0.8639 | 0.9323 | 0.0958 |
 | All-INT8 best (ConvNeXt dyn + EffNet static + EVA02; not deployed) | 81.6 MB | 0.8370 | 0.7135 | 0.8429 | 0.9467 | 0.0343 |
 
 Rejected during evaluation: static-quantized ConvNeXt (solo melanoma
 recall 0.0 at n=250), EffNet INT8 in either form (melanoma recall loss),
-cross-image batching (changed probabilities). Restoring the exact fp32
-configuration on free hosting (lazy per-member loading) remains open
-work; until then the selective numbers above are the production truth.
+cross-image batching (changed probabilities). The exact full-ensemble
+configuration was restored on free hosting on 2026-12-26 via the
+Hugging Face Space worker, so the full-ensemble metrics at the top of
+this card are the production truth while `/health` reports
+`model_mode: "worker"` with `degraded: false`; the variant numbers
+above apply only to their own configurations.
 
 These are internal held-out numbers on dermatoscopic images from the same
 dataset distribution. They are not clinical validation, not phone-photo

@@ -10,7 +10,7 @@
 
 ## 🧭 1. Project Snapshot & Runtime State
 - **Core Purpose:** Calibrated, explainable skin lesion triage assistant (educational, not a medical device) with lesion-disjoint training splits and ONNX inference.
-- **Current Honest State:** v3 ensemble on `main` (9a4611b, 2026-12-08); 53 backend test functions; backend + frontend CI. Full-ensemble test metrics (n=1,975, backend config): accuracy 0.8359, macro F1 0.7624, melanoma recall 0.8534, malignant AUC 0.950. Production Vercel bundle runs compact EVA02-INT8-only mode (fp32 members excluded) unless `INFERENCE_WORKER_URL` is set; compact-only metrics are not yet validated.
+- **Current Honest State (2026-12-26):** v3 ensemble on `main`; backend + frontend CI. Full-ensemble test metrics (n=1,975): accuracy 0.8359, macro F1 0.7624, melanoma recall 0.8534, malignant AUC 0.950. Production (Vercel frontend + backend) delegates inference to a Hugging Face Space worker serving the full three-member ensemble (`model_mode: "worker"`, `degraded: false`, scan 6.2-6.7 s warm measured 2026-12-26); compact EVA02-INT8-only (acc 0.7706, macro F1 0.6594) is the documented fallback. Installable PWA with service worker; clinic finder is Google Places (New). Viva 2026-12-28. Dated sections below are history.
 - **Active Working Branch:** `main`
 - **Local Dev Environment:**
   | Service | Host / Port | Status | Verification Command |
@@ -39,14 +39,14 @@ Canonical project nouns to eliminate semantic drift, schema naming bugs, and LLM
 ---
 
 ## ⚡ 3. Session Handover & State Rehydration (Pick Up Here)
-- **Session Timestamp:** 2026-12-20 (README + stale-docs fix; the dated sections below are history, not current state)
-- **Current Honest State:** v3 ensemble merged to `main` 2026-12-07; Supabase Auth/history + compact Vercel mode landed 2026-12-08 (9a4611b). Open items: frontend deployment protection blocks the public demo; live backend lacks Groq/Supabase env config; compact-mode metrics unvalidated; no LICENSE yet; PR #18 is stale (v3 already merged). Next steps in order: (1) docs/README - this change, (2) fix live deployment config, (3) compact-vs-full-ensemble decision + solo metrics, (4) run tests/build and report actual output.
+- **Session Timestamp:** 2026-12-26 (docs/README updated for HF worker serving; the dated sections below are history, not current state)
+- **Current Honest State:** production serves the full ensemble via the HF Space worker since 2026-12-26 (see Snapshot); LICENSE/NOTICE/MODEL_CARD landed 2026-12-25 (Apache-2.0 code, CC BY-NC 4.0 weights); PWA install + service worker live; Google Places clinic finder live. Open: save_to_cloud consent/retention, distributed rate limiting, phone-photo/skin-tone validation, regulatory pathway, typed "UET Lahore" geocode gap, stale PR #18. Viva 2026-12-28: demo reliability and actual numbers first, no risky production change without a tested fallback.
 - **Active Working Branch:** `main`
-- **Verified at 2026-12-20 check:** live backend `/health` healthy with ONNX loaded; `groq_configured=false`, `supabase_configured=false`; frontend deployment protected. Backend tests were not run in that check (deps not installed locally, models are LFS pointers) - do not claim a pass until run.
-- **Recently Touched Files:** `README.md` (new), `CONTEXT.md`, `CHANGELOG.md`, `docs/architecture.md`, `backend/.env.example`, `frontend/.env.example`.
-- **Active Blockers & Pending Decisions (Awaiting Human):** LICENSE choice; Vercel frontend protection + backend Groq/Supabase env (owner account); compact-vs-full-ensemble production decision; closing stale PR #18.
-- **Active Gotchas:** model weights are Git LFS objects (pointer files locally until `git lfs pull`); Vercel bundle excludes the two fp32 members, so production is compact EVA02-only without a worker; ensemble temperature is clamped to >=1.0 in compact mode (no solo calibration yet).
-- **Immediate Next Step:** Step 2 - fix live deployment config, then verify health flags and one real prediction.
+- **Verified at 2026-12-26 check:** live backend `/health` healthy, `model_mode: "worker"`, `degraded: false`, Groq + Supabase configured; live frontend carries the PWA manifest/service worker and latest animation bundle. Local model files are LFS pointers, so local model-loading tests fail while CI (real LFS weights) passes - do not claim a local pass until run.
+- **Recently Touched Files:** `README.md`, `MODEL_CARD.md`, `CONTEXT.md`, `CHANGELOG.md`, `docs/worker-deployment.md`.
+- **Active Blockers & Pending Decisions (Awaiting Human):** save_to_cloud consent/retention; distributed rate limiting; external validation + regulatory pathway; typed-UET geocode choice; closing stale PR #18.
+- **Active Gotchas:** model weights are Git LFS objects (pointer files locally until `git lfs pull`); the Vercel bundle excludes the two fp32 members, so without the worker URL production falls back to compact EVA02-only; never present one serving variant with another's metrics - `/health` `model_mode`/`degraded` is the truth. Vercel free deployment rate limit was hit 2026-12-25: batch deploys, do not waste them.
+- **Immediate Next Step:** viva prep from actual numbers (2026-12-28); keep production stable, verify `/health` before quoting any serving claim.
 
 ---
 

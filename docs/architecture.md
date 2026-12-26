@@ -74,7 +74,7 @@ sequenceDiagram
    $$\text{React UI} \longrightarrow \text{Services} \longrightarrow \text{Core Domain / Algorithmic Engine} \longrightarrow \text{Infrastructure / Adapters}$$
    The UI never touches raw tensors, database connections, or HTTP sockets directly.
 2. **Vendor Decoupling Seams**:
-   - Model inference is encapsulated in an `InferenceEngine` interface. Model inference is strictly executed via the ONNX ensemble engine (full ensemble measured ~6.4 s/prediction with heatmap on 2 CPU cores; the Vercel deployment runs compact EVA02-INT8-only mode unless a worker URL is set).
+   - Model inference is encapsulated in an `InferenceEngine` interface. Model inference is strictly executed via the ONNX ensemble engine (full ensemble measured ~6.4 s/prediction with heatmap on 2 CPU cores; since 2026-12-26 the Vercel backend delegates to a Hugging Face Space worker serving the full ensemble, `model_mode: "worker"`, with compact EVA02-INT8-only as the fallback if the worker URL is removed).
    - LLM generation is behind `ClinicalAdvisorAdapter`. If the Groq API fails, it automatically falls back to static verified knowledge cards.
 3. **Zero Patient-Level Data Leakage Invariant**:
    All training and validation pipelines enforce grouping by `lesion_id` using `StratifiedGroupKFold`. An automated test gate blocks any release where $\text{TrainLesions} \cap \text{ValLesions} \neq \emptyset$.

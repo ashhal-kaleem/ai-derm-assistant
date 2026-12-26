@@ -12,7 +12,8 @@ users.
 Take a photo with the in-page camera (or upload one, with optional age, sex,
 and anatomical site) and get a calibrated 7-class prediction, a risk tier,
 and an occlusion-sensitivity heatmap **together in one response**, plus a
-plain-language educational summary in the downloadable PDF report and an
+plain-language educational summary on the result page (reused in the
+ downloadable PDF report) and an
 area-specific nearby-clinic finder with directions. Code is Apache-2.0; the
 trained weights are CC BY-NC 4.0 (non-commercial) — see [NOTICE](NOTICE) and
 [MODEL_CARD.md](MODEL_CARD.md).
@@ -88,7 +89,7 @@ serving. Results at the 0.34 melanoma threshold:
 | Full ensemble, in-process | 222.5 MB | 0.8359 | 0.7624 | 0.8534 | 0.950 | Lab reference; too heavy for the Vercel function |
 | Selective INT8 (ConvNeXt INT8 + EffNet fp32 + EVA02 INT8) | 139.4 MB | 0.8294 | 0.7127 | 0.8691 | 0.9489 | Gate failed on macro F1; smoke test OOM-killed at 452/512 MB idle |
 | All-INT8 (ConvNeXt dyn + EffNet static + EVA02) | 81.6 MB | 0.8370 | 0.7135 | 0.8429 | 0.9467 | Gate failed; not deployed |
-| Compact EVA02-S INT8 only (previous production, 2026-12-22 to 2026-12-26) | 30.2 MB | 0.7706 | 0.6594 | 0.8639 | 0.9323 | Not serving; kept as the documented fallback (`model_mode: "compact"`, `degraded: true`) |
+| Compact EVA02-S INT8 only (served 2026-12-08 to 2026-12-22, restored 2026-12-25 to 2026-12-26) | 30.2 MB | 0.7706 | 0.6594 | 0.8639 | 0.9323 | Not serving; kept as the documented fallback (`model_mode: "compact"`, `degraded: true`) |
 
 The compact variant keeps melanoma recall close to the ensemble but is
 weaker on rare classes (macro F1 0.6594 vs 0.7624). It is no longer what
@@ -108,8 +109,9 @@ configuration the day before, and 3.95 s without the heatmap. The worker
 itself answers `/infer` in 3.3-3.9 s, and a cold worker (container restart)
 is ready in about 16-21 s, so the first scan after the Space has been idle
 pays that once. The scan page warms the backend on mount, uploads are
-shrunk to 1024 px before sending, and the Groq summary is generated lazily
-at PDF-download time so it never blocks a scan.
+shrunk to 1024 px before sending, and the Groq summary is fetched in the
+background after the result renders (the same text is reused in the PDF),
+so it never blocks a scan.
 
 ## Architecture
 
@@ -121,7 +123,8 @@ FastAPI backend (Vercel serverless, Python 3.12)
   ├─ Inference: full three-member ensemble via the Hugging Face Space
   │  worker (POST /infer, bearer token); in-process ONNX Runtime still
   │  supports compact EVA02 INT8 and selective INT8 as fallbacks
-  ├─ Groq educational summary, lazy at PDF time (static fallback)
+  ├─ Groq educational summary, background fetch after the result
+  │  renders, reused in the PDF (static fallback)
   ├─ Supabase Postgres + Storage (scan records)
   ├─ Clinic finder: Google Places (New) Text Search, one call per search
   └─ ReportLab PDF report generation
@@ -209,21 +212,27 @@ weights, the model-loading tests fail locally while passing in CI.
 
 ## Deployment status
 
-Frontend and backend both run on Vercel free tier. As of 2026-12-25 the
-production backend serves the **compact EVA02-S INT8** variant
-(`model_version: dermassist-v3-ensemble-compact-eva02_small`,
-`model_mode: "compact"`, `degraded: true`, Groq and Supabase configured),
-verified against the live `/health` endpoint that day. A Railway worker
-deployment of the selective-INT8 variant exists but is not wired into
-production: it failed its smoke test on memory, and production was
-restored to compact rather than shipping a scan that dies. Multi-member
-serving returns only behind a passing production smoke test.
+Frontend and backend both run on Vercel free tier. Since 2026-12-26 the
+production backend delegates inference to a Hugging Face Space worker
+that serves the **full three-member ensemble**
+(`model_version: dermassist-v3-ensemble-worker`,
+`model_mode: "worker"`, `degraded: false`, Groq and Supabase configured),
+verified against the live `/health` endpoint. Measured that day: a scan
+with the heatmap inline takes 6.2-6.7 s warm; a cold worker is ready in
+about 16-21 s, and a keep-warm CI job pings it every 10 minutes. The
+compact EVA02-S INT8 configuration is the documented fallback: removing
+the worker URL returns production to it (`model_mode: "compact"`,
+`degraded: true`). Nothing runs on Railway or Render; both were tried
+on 2026-12-25 and removed after their smoke tests failed on memory and
+exhausted free hours. Detail in
+[`docs/worker-deployment.md`](docs/worker-deployment.md).
 
 `GET /health` remains the source of truth for any deployment — read it
 there rather than trusting a status written here, which goes stale as
 soon as an environment changes. The full-ensemble metrics above describe
 a deployment only when its `/health` says `model_mode: "full_ensemble"`
-and `degraded: false`.
+or `"worker"` (the same three members, served by the inference worker)
+with `degraded: false`.
 
 ## Clinic data
 
@@ -263,12 +272,15 @@ and coordinates, not names or addresses), so every search is one call.
 - Trained on HAM10000 dermatoscopic images; performance on ordinary phone
   photos, and across skin tones under-represented in HAM10000, is not
   validated.
-- Production currently serves the compact single-member variant. Its
-  measured metrics are in the serving-variants table above (macro F1
-  0.6594, rare-class recall is the weak point); the full-ensemble numbers
-  apply only when `/health` reports `model_mode: "full_ensemble"`.
-- Scan latency on free hosting is variable: ~13 s warm measured, cold or
-  busy scans can take much longer. The heatmap is occlusion-based
+- Production serves the full ensemble through the Hugging Face Space
+  worker; the compact single-member variant is only the fallback. Each
+  configuration's measured metrics are in the serving-variants table
+  above, and `/health` (`model_mode`, `degraded`) says which one a
+  deployment is actually running — never attribute one variant's
+  numbers to another.
+- Scan latency on free hosting is variable: 6.2-6.7 s warm measured
+  2026-12-26 through the worker, but a cold worker adds roughly
+  16-21 s once, and busy periods can take longer. The heatmap is occlusion-based
   explainability, not evidence of where disease is.
 - No external, prospective, phone-photo, or skin-tone-stratified validation
   has been done yet; internal held-out metrics are not clinical validation.

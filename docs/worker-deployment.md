@@ -33,8 +33,9 @@ Vercel function and the 512 MB Railway container never had:
 
 Compact EVA02-S INT8 (accuracy 0.7706, macro F1 0.6594, melanoma recall
 0.8639 at the 0.34 threshold, malignant AUC 0.9323) is the previous
-production configuration (2026-12-22 to 2026-12-26) and the documented
-fallback, not what serves today.
+production configuration (2026-12-08 to 2026-12-22, restored
+2026-12-25 to 2026-12-26) and the documented fallback, not what serves
+today.
 
 The Railway path below is history. One worker ran briefly on Railway Free
 (512 MB RAM, 1 vCPU) built from `backend/Dockerfile.worker`, but both
@@ -110,11 +111,16 @@ behind the same smoke gate and explicit owner approval.
   memory is the binding constraint (above).
 - **Render free**: tried and removed (see status). Do not re-add a
   Blueprint without a working account and free hours.
-- **Hugging Face Spaces** Docker/CPU requires PRO ($9/month). Not free.
+- **Hugging Face Spaces**: Docker/CPU Spaces require PRO ($9/month),
+  but a Gradio Space on the free ZeroGPU hardware tier (2 vCPU, 16 GB
+  RAM) is free and is what production uses since 2026-12-26, running
+  inference on CPU so no ZeroGPU quota is consumed. A keep-warm CI job
+  (`.github/workflows/keep-warm.yml`) pings it every 10 minutes; a
+  paused Space answers 503 and does not wake on request.
 - **Northflank/Fly.io/Oracle/Cloud Run**: need a payment method on
   file. Not used under the free-plan/no-card rule.
 
-## Re-enabling delegation (checklist)
+## Changing or re-enabling delegation (checklist)
 
 Only after a variant passes held-out evaluation gates and a production
 smoke test:

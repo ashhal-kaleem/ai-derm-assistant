@@ -37,10 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Blueprint tried on 2026-12-25 was deleted the same day after service
   creation failed three times (December free instance-hours exhausted,
   751.45/750), and the original Render backend was retired in November
-  2026. The worker doc now states the current truth: production serves
-  compact EVA02-S INT8 from Vercel and does not delegate; the Railway
-  worker packaging (`Dockerfile.worker`, `worker.py`, `railway.json`)
-  remains for a future smoke-gated multi-member attempt. The Railway
+  2026. The Railway worker packaging (`Dockerfile.worker`, `worker.py`,
+  `railway.json`) remains in the repo; production inference moved to a
+  Hugging Face Space worker on 2026-12-26 (see Changed). The Railway
   `dermassist-worker` service itself was also deleted on 2026-12-25 at
   the owner's request (project left empty; worker URL verified 404,
   production health unaffected).
@@ -55,6 +54,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unchanged and still applied in the backend. `MODEL_CARD.md`, `README.md`
   and `docs/worker-deployment.md` now state which configuration is live and
   label compact as the previous config and fallback.
+- Docs brought back in line with the worker serving change: README
+  deployment status, limitations, architecture and summary timing,
+  MODEL_CARD variant dates and production truth, worker-deployment
+  host notes (free Gradio/ZeroGPU Space, keep-warm ping) and CONTEXT.md
+  current state no longer describe compact EVA02-only as production.
 - `training/v3/README.md` corrected to the stored metrics: balanced accuracy
   75.36% and macro F1 76.24% (was 74.9% and 0.758), copied from
   `backend/checkpoints/v3/model_v3.json`, which now matches `MODEL_CARD.md`.

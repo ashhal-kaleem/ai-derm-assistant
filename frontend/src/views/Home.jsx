@@ -25,10 +25,12 @@ const LINES = ["A second look", "at your skin."];
 
 // The hero's primary action is a Venom button (components/reactbits/VenomButton.tsx):
 // the button itself is transparent slime drawn on a full-viewport canvas, and a
-// click floods the whole screen. The route changes once the flood has had time
-// to be seen, so the effect reads before the page swaps. The secondary action is
-// a plain link in the same button box - it carries no venom.
-const FLOOD_MS = 600;
+// click floods the whole screen. The route changes only once the ooze has covered
+// the viewport: the engine reports "flooded" after 2.0s of flood time (3.2s at the
+// latest), so 3000ms is the first delay that lets the screen fill before the page
+// swaps. The secondary action is a plain link in the same button box - it carries
+// no venom.
+const FLOOD_MS = 3000;
 
 export default function Home({ navigate }) {
   const narrow = window.matchMedia(NARROW).matches;

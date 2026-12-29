@@ -19,8 +19,9 @@
 .home-cta .venom-btn{width:auto;height:auto;font-family:var(--font-body);font-weight:400;letter-spacing:0;line-height:normal}
 .home-cta .venom-cta-primary{padding:14px 22px;font-size:19px;border:1.5px solid #0a0a0a}
 /* The secondary action is a plain .btn in the same box, so the pair reads as one
- * row; it sits above the slime canvas (z-index 1) so tendrils pass behind it. */
-.home-cta .venom-pair{position:relative;z-index:2;border-radius:18px}
+ * row; it sits above the slime canvas (z-index 1) so tendrils pass behind it. It
+ * keeps the .btn's square corners - only the Venom primary is rounded. */
+.home-cta .venom-pair{position:relative;z-index:2}
 /* Neither one shrinks or wraps its label: the hero's text column is 410px wide at
  * 1152px, which is 2px short of the pair's natural width, and a squeezed flex item
  * would wrap "Start a scan" onto two lines instead of spilling into the 40px gap. */

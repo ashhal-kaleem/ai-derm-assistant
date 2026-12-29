@@ -1,8 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import TechText from "../components/TechText.jsx";
 import SplitText from "../components/SplitText.jsx";
 import RotatingText from "../components/reactbits/RotatingText.jsx";
-import { magnet } from "../motion.js";
+import VenomButton from "../components/reactbits/VenomButton.tsx";
 import homeArm from "../../assets/home-arm.jpg";
 
 // The heading is drawn on a canvas by React Bits' TechText (components/TechText.jsx):
@@ -23,13 +23,28 @@ const ROTATE = ["mole", "spot", "rash", "patch"];
 
 const LINES = ["A second look", "at your skin."];
 
-export default function Home() {
-  const narrow = window.matchMedia(NARROW).matches;
-  const ctaRef = useRef(null);
+// The hero's primary action is a Venom button (components/reactbits/VenomButton.tsx):
+// the button itself is transparent slime drawn on a full-viewport canvas, and a
+// click floods the whole screen. The route changes once the flood has had time
+// to be seen, so the effect reads before the page swaps. The secondary action is
+// a plain link in the same button box - it carries no venom.
+const FLOOD_MS = 600;
 
-  // The hero's primary action leans toward the pointer; motion.js attaches
-  // nothing on a touch screen or under reduced motion.
-  useEffect(() => magnet(ctaRef.current), []);
+export default function Home({ navigate }) {
+  const narrow = window.matchMedia(NARROW).matches;
+  const floodTimer = useRef(0);
+  // The hero's text column paints above the slime canvas, so tendrils pass behind
+  // the words instead of over them. While the flood runs it drops below the
+  // canvas again, or the ooze would wash across a screen of text that stays put.
+  const [flooding, setFlooding] = useState(false);
+
+  // A flood in progress owns the click: a second tap must not queue a second
+  // navigation, and leaving the page clears the pending one.
+  useEffect(() => () => clearTimeout(floodTimer.current), []);
+  const floodTo = (path) => {
+    if (floodTimer.current) return;
+    floodTimer.current = setTimeout(() => navigate(path), FLOOD_MS);
+  };
 
   // TechText draws one line at a time, so the heading is two instances. Each
   // line gets its own container height in pages.css (.tech-line-1/.tech-line-2),
@@ -60,7 +75,7 @@ export default function Home() {
   return (
     <>
       <section className="home-hero">
-        <div>
+        <div className={flooding ? "home-hero-text flood-under" : "home-hero-text"}>
           <h1 className="home-title">
             <span className="visually-hidden">A second look at your skin.</span>
             {LINES.map((line, index) => (
@@ -96,10 +111,15 @@ export default function Home() {
             plain next steps. It is not a diagnosis.
           </p>
           <div className="home-cta">
-            <a className="btn" href="/scan" ref={ctaRef}>
+            <VenomButton
+              className="venom-cta venom-cta-primary"
+              zIndex={1}
+              onClick={() => floodTo("/scan")}
+              onFloodChange={(state) => setFlooding(state !== "idle")}
+            >
               Start a scan
-            </a>
-            <a className="find" href="/clinics">
+            </VenomButton>
+            <a className="btn venom-pair" href="/clinics">
               Find a dermatologist &rarr;
             </a>
           </div>

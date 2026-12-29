@@ -1,11 +1,31 @@
 /* Per-page layout. Loaded by every page; the rules are scoped by class. */
 /* home */
 .home-hero{display:grid;grid-template-columns:1fr 598px;gap:40px;padding-top:34px}
+/* The text column sits above the Venom button's full-viewport canvas (z-index 1),
+ * so the slime tendrils pass behind the heading, the label and the paragraph
+ * instead of over them. The canvas is fixed and pointer-events:none, so nothing
+ * about the text's own hit area changes. */
+.home-hero-text{position:relative;z-index:2}
+/* While the flood runs, the column drops below the canvas so the ooze covers the
+ * screen the way the component intends. */
+.home-hero-text.flood-under{z-index:0}
 .home-hero h1{font-size:94px;margin-top:2px}
 .home-hero p{font-size:20px;line-height:1.35;margin:26px 0 30px;max-width:560px}
 .home-hero img{width:598px;height:325px;object-fit:cover;display:block}
 .home-cta{display:flex;align-items:center;gap:34px}
-.home-cta .find{font-size:20px}
+/* The hero's primary action is a Venom button (components/reactbits/VenomButton.tsx).
+ * The component's own button is transparent - the slime is drawn on a canvas -
+ * so these rules only give it the box the old <a> had, in the site's own type. */
+.home-cta .venom-btn{width:auto;height:auto;font-family:var(--font-body);font-weight:400;letter-spacing:0;line-height:normal}
+.home-cta .venom-cta-primary{padding:14px 22px;font-size:19px;border:1.5px solid #0a0a0a}
+/* The secondary action is a plain .btn in the same box, so the pair reads as one
+ * row; it sits above the slime canvas (z-index 1) so tendrils pass behind it. */
+.home-cta .venom-pair{position:relative;z-index:2;border-radius:18px}
+/* Neither one shrinks or wraps its label: the hero's text column is 410px wide at
+ * 1152px, which is 2px short of the pair's natural width, and a squeezed flex item
+ * would wrap "Start a scan" onto two lines instead of spilling into the 40px gap. */
+.home-cta .venom-btn,
+.home-cta .venom-pair{flex:0 0 auto;white-space:nowrap}
 .steps{display:grid;grid-template-columns:1fr 1.35fr 1fr;margin-top:52px;border-top:var(--rule);border-bottom:var(--rule);padding:18px 0;font-size:20px}
 .steps b{font-weight:400;margin-right:16px}
 /* scan */
@@ -160,7 +180,7 @@
   .home-hero h1{font-size:54px;letter-spacing:-1.5px}
   .home-hero p{font-size:18px;margin:20px 0 24px}
   .home-cta{gap:16px;flex-wrap:wrap}
-  .home-cta .find{font-size:18px}
+  .home-cta .venom-cta-primary{padding:13px 18px;font-size:17px;white-space:nowrap}
   .home-hero img{width:100%;height:auto}
   .steps{font-size:17px;margin-top:34px}
   .clin-place{max-width:100%;flex-wrap:wrap}
